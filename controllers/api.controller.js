@@ -544,21 +544,40 @@ const parseJsonField = value => {
     }
 };
 
+const toIsoTimestamp = value => {
+    if (!value) return new Date().toISOString();
+    if (typeof value === 'string') {
+        const d = new Date(value);
+        return isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+    }
+    if (typeof value.toDate === 'function') {
+        return value.toDate().toISOString();
+    }
+    if (typeof value._seconds === 'number') {
+        return new Date(value._seconds * 1000).toISOString();
+    }
+    const d = new Date(value);
+    return isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+};
+
 exports.createRequestHistory = async (req, res) => {
     try {
         const request = req.body || {};
-        const id = request.id || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+        const id = String(request.id || `${Date.now()}-${Math.random().toString(16).slice(2)}`);
         const type = String(request.type || 'system_request').slice(0, 100);
-        const requestedBy = String(request.requestedBy || 'Academic Aide').slice(0, 255);
-        const requestedByUsername = String(request.requestedByUsername || '').slice(0, 100);
+        const requestedBy = String(request.requestedBy || req.user?.displayName || req.user?.username || 'Academic Aide').slice(0, 255);
+        const requestedByUsername = String(request.requestedByUsername || req.user?.username || '').slice(0, 100);
         const remarks = String(request.remarks || '').slice(0, 2000);
         const summary = String(request.summary || '').slice(0, 255);
-        const status = ['Pending', 'Approved', 'Rejected', 'Cancelled'].includes(request.status || 'Pending')
-            ? request.status
+        const rawStatus = request.status || 'Pending';
+        const status = ['Pending', 'Approved', 'Rejected', 'Cancelled'].includes(rawStatus)
+            ? rawStatus
             : 'Pending';
         const payload = request.payload && typeof request.payload === 'object' ? request.payload : {};
+        const nowDate = new Date();
+        const nowIso = nowDate.toISOString();
 
-        const row = {
+        const sqlRow = {
             id,
             type,
             requested_by: requestedBy,
@@ -567,13 +586,26 @@ exports.createRequestHistory = async (req, res) => {
             summary,
             status,
             payload: JSON.stringify(payload),
-            created_at: new Date(),
-            updated_at: new Date()
+            created_at: nowDate,
+            updated_at: nowDate
+        };
+
+        const fsRow = {
+            id,
+            type,
+            requested_by: requestedBy,
+            requested_by_username: requestedByUsername,
+            remarks,
+            summary,
+            status,
+            payload: JSON.stringify(payload),
+            created_at: nowIso,
+            updated_at: nowIso
         };
 
         if (knex.isMySqlAvailable() !== false) {
             try {
-                await knex('request_history').insert(row).onConflict('id').merge();
+                await knex('request_history').insert(sqlRow).onConflict('id').merge();
             } catch (dbErr) {
                 knex.setMySqlUnavailable();
                 console.warn('Knex save request history failed:', dbErr.message);
@@ -582,10 +614,28 @@ exports.createRequestHistory = async (req, res) => {
 
         try {
             const { db } = require('../config/firestore');
-            await db.collection('request_history').doc(String(id)).set(row, { merge: true });
-        } catch (fsErr) { }
+            await db.collection('request_history').doc(id).set(fsRow, { merge: true });
+        } catch (fsErr) {
+            console.warn('Firestore save request history warning:', fsErr.message);
+        }
 
-        res.json({ success: true, id, status });
+        res.json({
+            success: true,
+            id,
+            status,
+            record: {
+                id,
+                type,
+                requestedBy,
+                requestedByUsername,
+                remarks,
+                summary,
+                status,
+                payload,
+                createdAt: nowIso,
+                updatedAt: nowIso
+            }
+        });
     } catch (err) {
         console.error('Error creating request history:', err);
         res.status(500).json({ error: err.message });
@@ -608,21 +658,27 @@ exports.getRequestHistory = async (req, res) => {
             try {
                 const { db } = require('../config/firestore');
                 const snap = await db.collection('request_history').get();
-                rows = snap.docs.map(d => d.data());
-            } catch (fsErr) { }
+                rows = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+            } catch (fsErr) {
+                console.warn('Firestore getRequestHistory warning:', fsErr.message);
+            }
         }
+
         const records = rows.map(row => ({
-            id: row.id,
+            id: String(row.id),
             type: row.type,
-            requestedBy: row.requested_by,
-            requestedByUsername: row.requested_by_username,
+            requestedBy: row.requested_by || row.requestedBy || 'Academic Aide',
+            requestedByUsername: row.requested_by_username || row.requestedByUsername || '',
             remarks: row.remarks || '',
             summary: row.summary || '',
-            status: row.status,
+            status: row.status || 'Pending',
             payload: parseJsonField(row.payload),
-            createdAt: row.created_at,
-            updatedAt: row.updated_at
+            createdAt: toIsoTimestamp(row.created_at || row.createdAt),
+            updatedAt: toIsoTimestamp(row.updated_at || row.updatedAt || row.created_at || row.createdAt)
         }));
+
+        // Sort newest first deterministically
+        records.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
         res.json({ success: true, records });
     } catch (err) {
@@ -646,19 +702,23 @@ exports.updateRequestHistoryStatus = async (req, res) => {
             return res.status(400).json({ error: 'No valid status updates provided' });
         }
 
-        updates.updated_at = new Date();
+        const nowDate = new Date();
+        const nowIso = nowDate.toISOString();
+
         if (knex.isMySqlAvailable() !== false) {
             try {
-                await knex('request_history').where({ id }).update(updates);
+                await knex('request_history').where({ id }).update({ ...updates, updated_at: nowDate });
             } catch (dbErr) {
                 knex.setMySqlUnavailable();
             }
         }
         try {
             const { db } = require('../config/firestore');
-            await db.collection('request_history').doc(String(id)).set(updates, { merge: true });
-        } catch (fsErr) { }
-        res.json({ success: true, id, status: nextStatus || 'updated' });
+            await db.collection('request_history').doc(String(id)).set({ ...updates, updated_at: nowIso }, { merge: true });
+        } catch (fsErr) {
+            console.warn('Firestore updateRequestHistoryStatus warning:', fsErr.message);
+        }
+        res.json({ success: true, id, status: nextStatus || 'updated', updatedAt: nowIso });
     } catch (err) {
         console.error('Error updating request history status:', err);
         res.status(500).json({ error: err.message });

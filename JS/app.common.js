@@ -1305,6 +1305,10 @@ async function deleteSubjectAPI(payload) {
     return response.json();
 }
 
+window._inFlightApprovalIds = window._inFlightApprovalIds || new Set();
+window._lastKnownApprovalSnapshot = null;
+window._crossDeviceSyncStarted = false;
+
 function getPendingApprovals() {
     try {
         const raw = localStorage.getItem('pendingApprovals');
@@ -1342,6 +1346,253 @@ function recordApprovalHistory(item, status) {
     if (existingIndex === -1) history.push(entry);
     else history[existingIndex] = entry;
     saveApprovalHistory(history);
+}
+
+async function persistApprovalToServer(item) {
+    const user = getCurrentUserFromSession();
+    if (!user?.token) return;
+    window._inFlightApprovalIds.add(item.id);
+    try {
+        const response = await fetch('/api/request-history', {
+            method: 'POST',
+            headers: getAuthHeaders(),
+            body: JSON.stringify({
+                id: item.id,
+                type: item.type,
+                requestedBy: item.requestedBy,
+                requestedByUsername: item.requestedByUsername,
+                remarks: item.remarks || '',
+                summary: approvalHistorySummary(item),
+                status: 'Pending',
+                payload: item.payload || {}
+            })
+        });
+        if (!response.ok) {
+            const errText = await response.text().catch(() => '');
+            throw new Error(errText || `HTTP ${response.status}`);
+        }
+    } catch (err) {
+        console.error('Unable to sync change request to server:', err);
+        showBanner('Change request saved locally, but failed to sync to cloud. Please check your connection.', 'error');
+    } finally {
+        window._inFlightApprovalIds.delete(item.id);
+    }
+}
+
+async function updateApprovalStatusOnServer(itemId, status) {
+    const user = getCurrentUserFromSession();
+    if (!user?.token || !itemId) return;
+    try {
+        await fetch(`/api/request-history/${encodeURIComponent(itemId)}/status`, {
+            method: 'PATCH',
+            headers: getAuthHeaders(),
+            body: JSON.stringify({ status })
+        });
+    } catch (err) {
+        console.warn(`Unable to sync status "${status}" for request ${itemId}:`, err);
+    }
+}
+
+function rerenderActivePageViews() {
+    try {
+        if (typeof renderFacultyStatusPage === 'function') renderFacultyStatusPage();
+        if (typeof renderDashboard === 'function') renderDashboard();
+        if (typeof renderProgramResources === 'function') renderProgramResources();
+        if (typeof renderRoomManagement === 'function') renderRoomManagement();
+        if (typeof renderFacultyProfilePage === 'function') renderFacultyProfilePage();
+        if (typeof renderFacultyLoadingPage === 'function') renderFacultyLoadingPage();
+        if (typeof renderFacultyWorkloadsPage === 'function') renderFacultyWorkloadsPage();
+        if (typeof renderSectionTimetablesPage === 'function') renderSectionTimetablesPage();
+        if (typeof renderRoomSchedulesPage === 'function') renderRoomSchedulesPage();
+    } catch (err) {
+        console.warn('Live page re-render warning:', err);
+    }
+}
+
+async function refreshLivePageData() {
+    if (window._liveStateRefreshInProgress) return;
+    window._liveStateRefreshInProgress = true;
+    try {
+        await loadSavedState();
+        rerenderActivePageViews();
+    } catch (err) {
+        console.warn('Live state refresh warning:', err);
+    } finally {
+        window._liveStateRefreshInProgress = false;
+    }
+}
+window.refreshLivePageData = refreshLivePageData;
+
+async function syncApprovalsFromServer(options = {}) {
+    const { notify = false, forceRerenderModal = false } = options;
+    const user = getCurrentUserFromSession();
+    if (!user?.token) return getPendingApprovals();
+    if (window._approvalSyncInProgress) return getPendingApprovals();
+
+    window._approvalSyncInProgress = true;
+    try {
+        const response = await fetch('/api/request-history', {
+            headers: getAuthHeaders()
+        });
+        if (!response.ok) return getPendingApprovals();
+        const data = await response.json();
+        const serverRecords = Array.isArray(data?.records) ? data.records : [];
+
+        // Keep any newly created local item whose POST is still in-flight
+        const localPending = getPendingApprovals();
+        const serverIds = new Set(serverRecords.map(r => String(r.id)));
+        const inFlightOnly = localPending.filter(item =>
+            window._inFlightApprovalIds.has(item.id) && !serverIds.has(String(item.id))
+        );
+
+        const normalizedServer = serverRecords.map(r => ({
+            id: String(r.id),
+            type: r.type,
+            payload: r.payload || {},
+            requestedBy: r.requestedBy || 'Academic Aide',
+            requestedByUsername: r.requestedByUsername || '',
+            remarks: r.remarks || '',
+            summary: r.summary || '',
+            status: r.status || 'Pending',
+            createdAt: r.createdAt || new Date().toISOString(),
+            updatedAt: r.updatedAt || r.createdAt || new Date().toISOString()
+        }));
+
+        const allHistoryAsc = [...normalizedServer].reverse();
+        inFlightOnly.forEach(item => {
+            allHistoryAsc.push({ ...item, status: 'Pending', updatedAt: item.createdAt });
+        });
+
+        const nextPending = [
+            ...normalizedServer.filter(r => r.status === 'Pending').reverse(),
+            ...inFlightOnly
+        ];
+
+        const prevSnapshot = window._lastKnownApprovalSnapshot;
+        const nextStatusMap = new Map(allHistoryAsc.map(r => [String(r.id), r.status]));
+        const nextPendingIds = new Set(nextPending.map(r => String(r.id)));
+
+        savePendingApprovals(nextPending);
+        saveApprovalHistory(allHistoryAsc);
+        updateApprovalButtonState();
+
+        let stateChangedExternally = false;
+
+        if (prevSnapshot && notify) {
+            if (isAcademicHeadUser()) {
+                const newPendingItems = nextPending.filter(item => !prevSnapshot.pendingIds.has(String(item.id)));
+                if (newPendingItems.length > 0) {
+                    showBanner(
+                        newPendingItems.length === 1
+                            ? `New change request received from ${newPendingItems[0].requestedBy || 'Academic Aide'}!`
+                            : `${newPendingItems.length} new change requests received for approval!`,
+                        'info',
+                        5000
+                    );
+                }
+            } else if (isAcademicAideUser()) {
+                const currentUsername = String(user.username || '').toLowerCase();
+                let approvedCount = 0;
+                let rejectedCount = 0;
+                allHistoryAsc.forEach(item => {
+                    const prevStatus = prevSnapshot.statusMap.get(String(item.id));
+                    const isMine = !item.requestedByUsername || String(item.requestedByUsername).toLowerCase() === currentUsername;
+                    if (isMine && prevStatus === 'Pending' && item.status === 'Approved') {
+                        approvedCount++;
+                        stateChangedExternally = true;
+                    } else if (isMine && prevStatus === 'Pending' && item.status === 'Rejected') {
+                        rejectedCount++;
+                    }
+                });
+                if (approvedCount > 0) {
+                    showBanner(
+                        approvedCount === 1
+                            ? 'Your change request was approved by the Academic Head! Updating view...'
+                            : `${approvedCount} of your change requests were approved! Updating view...`,
+                        'success',
+                        5000
+                    );
+                } else if (rejectedCount > 0) {
+                    showBanner(
+                        rejectedCount === 1
+                            ? 'Your change request was rejected by the Academic Head.'
+                            : `${rejectedCount} of your change requests were rejected.`,
+                        'info',
+                        5000
+                    );
+                }
+            }
+        }
+
+        const pendingListChanged = !prevSnapshot ||
+            prevSnapshot.pendingIds.size !== nextPendingIds.size ||
+            [...nextPendingIds].some(id => !prevSnapshot.pendingIds.has(id));
+        const historyStatusChanged = !prevSnapshot ||
+            prevSnapshot.statusMap.size !== nextStatusMap.size ||
+            [...nextStatusMap.entries()].some(([id, st]) => prevSnapshot.statusMap.get(id) !== st);
+
+        window._lastKnownApprovalSnapshot = {
+            pendingIds: nextPendingIds,
+            statusMap: nextStatusMap
+        };
+
+        // Live-update open approval or history modals if data changed
+        if ((pendingListChanged || forceRerenderModal) && document.getElementById('approval-queue-modal-body')) {
+            renderApprovalQueueModalBody();
+        }
+        if ((historyStatusChanged || forceRerenderModal) && document.getElementById('approval-history-modal-body')) {
+            renderApprovalHistoryModalBody();
+        }
+
+        if (stateChangedExternally) {
+            await refreshLivePageData();
+        }
+
+        return nextPending;
+    } catch (err) {
+        console.warn('Cross-device approval sync warning:', err);
+        return getPendingApprovals();
+    } finally {
+        window._approvalSyncInProgress = false;
+    }
+}
+window.syncApprovalsFromServer = syncApprovalsFromServer;
+
+function startCrossDeviceSync() {
+    if (window._crossDeviceSyncStarted) return;
+    if (!getCurrentUserFromSession()?.token) return;
+    window._crossDeviceSyncStarted = true;
+
+    // Poll change requests every 5 seconds while tab is visible
+    setInterval(() => {
+        if (document.visibilityState === 'visible' && getCurrentUserFromSession()?.token) {
+            syncApprovalsFromServer({ notify: true });
+        }
+    }, 5000);
+
+    // Refresh main database state every 15 seconds when no modal/form input is actively open
+    setInterval(() => {
+        if (document.visibilityState !== 'visible' || !getCurrentUserFromSession()?.token) return;
+        const modalRoot = document.getElementById('global-modal-root');
+        const isModalOpen = modalRoot && !modalRoot.classList.contains('hidden');
+        const activeTag = document.activeElement?.tagName;
+        const isTyping = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
+        if (!isModalOpen && !isTyping) {
+            refreshLivePageData();
+        }
+    }, 15000);
+
+    // Instant sync when switching back to browser tab or unlocking mobile device
+    window.addEventListener('focus', () => {
+        if (getCurrentUserFromSession()?.token) {
+            syncApprovalsFromServer({ notify: true });
+        }
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && getCurrentUserFromSession()?.token) {
+            syncApprovalsFromServer({ notify: true });
+        }
+    });
 }
 
 function normalizeRequestRemarks(value) {
@@ -1383,6 +1634,7 @@ function queueApprovalAction(type, payload = {}) {
     savePendingApprovals(pending);
     recordApprovalHistory(item, 'Pending');
     updateApprovalButtonState();
+    persistApprovalToServer(item);
     return item;
 }
 
@@ -1436,93 +1688,246 @@ function updateApprovalButtonState() {
     if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
-function openApprovalQueueModal() {
-    const approvals = getPendingApprovals();
-    if (!approvals.length) {
-        openModal({
-            title: 'Changes for Approval',
-            body: '<div class="text-sm text-slate-600">There are no pending changes waiting for approval.</div>',
-            submitLabel: 'Close',
-            onSubmit: closeModal
+async function applySingleApprovalItem(item) {
+    if (item.type === 'faculty_status') {
+        const faculty = facultyRegistry.find(f => f.id === item.payload.facultyId);
+        const targetId = faculty ? faculty.id : item.payload.facultyId;
+        const nextState = Boolean(item.payload.active);
+        await updateFacultyStatusAPI(targetId, nextState);
+        if (faculty) {
+            faculty.active = nextState;
+            if (!nextState) {
+                State.db.loads = (State.db.loads || []).filter(load => load.prof !== faculty.name);
+            }
+        }
+    } else if (item.type === 'faculty_delete') {
+        const faculty = facultyRegistry.find(f => f.id === item.payload.facultyId);
+        await deleteFacultyFromAPI(item.payload.facultyId);
+        if (faculty) {
+            const facultyIndex = facultyRegistry.indexOf(faculty);
+            if (facultyIndex !== -1) facultyRegistry.splice(facultyIndex, 1);
+            State.db.loads = (State.db.loads || []).filter(load => load.prof !== item.payload.name);
+            Object.values(State.db.programs || {}).forEach(program => {
+                if (program.profs) {
+                    program.profs = program.profs.filter(name => name !== item.payload.name);
+                }
+            });
+        }
+    } else if (item.type === 'faculty_add') {
+        await updateFacultyAPI(item.payload.faculty);
+        const faculty = item.payload.faculty;
+        if (!facultyRegistry.some(existing => existing.id === faculty.id)) facultyRegistry.push(faculty);
+        (faculty.program || '').split(',').map(programName => programName.trim()).filter(Boolean).forEach(programName => {
+            if (!State.db.programs[programName]) State.db.programs[programName] = { profs: [], sections: [], subjects: {} };
+            if (!State.db.programs[programName].profs.includes(faculty.name)) State.db.programs[programName].profs.push(faculty.name);
         });
-        return;
+    } else if (item.type === 'faculty_edit') {
+        await updateFacultyAPI(item.payload.faculty);
+        const faculty = facultyRegistry.find(existing => existing.id === item.payload.facultyId);
+        if (faculty) {
+            const oldName = faculty.name;
+            const oldProgram = faculty.program || '';
+            Object.assign(faculty, item.payload.faculty);
+            oldProgram.split(',').map(programName => programName.trim()).filter(Boolean).forEach(programName => {
+                const program = State.db.programs[programName];
+                if (program) program.profs = (program.profs || []).filter(name => name !== oldName);
+            });
+            (faculty.program || '').split(',').map(programName => programName.trim()).filter(Boolean).forEach(programName => {
+                if (!State.db.programs[programName]) State.db.programs[programName] = { profs: [], sections: [], subjects: {} };
+                const program = State.db.programs[programName];
+                if (!program.profs.includes(faculty.name)) program.profs.push(faculty.name);
+            });
+        }
+    } else if (item.type === 'section_add') {
+        await createSectionAPI(item.payload.programName, item.payload.sectionName);
+        const program = State.db.programs[item.payload.programName];
+        if (program && !program.sections.includes(item.payload.sectionName)) program.sections.push(item.payload.sectionName);
+    } else if (item.type === 'section_delete') {
+        await deleteSectionAPI(item.payload.programName, item.payload.sectionName);
+        const program = State.db.programs[item.payload.programName];
+        if (program) program.sections = (program.sections || []).filter(section => section !== item.payload.sectionName);
+    } else if (item.type === 'subject_add') {
+        await createSubjectAPI(item.payload.apiPayload);
+        const program = State.db.programs[item.payload.programName];
+        if (program) {
+            if (!program.subjects) program.subjects = {};
+            if (!program.subjects[item.payload.yearLevel]) program.subjects[item.payload.yearLevel] = {};
+            if (!program.subjects[item.payload.yearLevel][item.payload.semester]) program.subjects[item.payload.yearLevel][item.payload.semester] = [];
+            program.subjects[item.payload.yearLevel][item.payload.semester].push({ name: item.payload.subjectName, units: item.payload.units });
+        }
+    } else if (item.type === 'subject_edit') {
+        await updateSubjectAPI(item.payload.apiPayload);
+        const program = State.db.programs[item.payload.programName];
+        const oldSubjects = program?.subjects?.[item.payload.oldYearLevel]?.[item.payload.oldSemester];
+        const subject = oldSubjects?.find(entry => entry.name === item.payload.oldSubjectName);
+        if (subject && oldSubjects) {
+            oldSubjects.splice(oldSubjects.indexOf(subject), 1);
+        }
+        if (program) {
+            if (!program.subjects[item.payload.yearLevel]) program.subjects[item.payload.yearLevel] = {};
+            if (!program.subjects[item.payload.yearLevel][item.payload.semester]) program.subjects[item.payload.yearLevel][item.payload.semester] = [];
+            program.subjects[item.payload.yearLevel][item.payload.semester].push({ name: item.payload.subjectName, units: item.payload.units });
+        }
+    } else if (item.type === 'subject_delete') {
+        await deleteSubjectAPI(item.payload.apiPayload);
+        const program = State.db.programs[item.payload.programName];
+        const subjects = program?.subjects?.[item.payload.yearLevel]?.[item.payload.semester];
+        if (subjects) {
+            const subjectIndex = subjects.findIndex(entry => entry.name === item.payload.subjectName);
+            if (subjectIndex !== -1) subjects.splice(subjectIndex, 1);
+        }
+    } else if (item.type === 'room_add') {
+        const response = await fetch('/api/rooms', {
+            method: 'POST', headers: getAuthHeaders(),
+            body: JSON.stringify({ name: item.payload.roomName, building: item.payload.building })
+        });
+        if (!response.ok) throw new Error(await response.text() || 'Failed to add room');
+        if (!State.db.rooms.some(room => room.name === item.payload.roomName && room.building === item.payload.building)) {
+            State.db.rooms.push({ name: item.payload.roomName, building: item.payload.building });
+        }
+    } else if (item.type === 'room_delete') {
+        const response = await fetch('/api/rooms', {
+            method: 'DELETE', headers: getAuthHeaders(),
+            body: JSON.stringify({ name: item.payload.roomName })
+        });
+        if (!response.ok) throw new Error(await response.text() || 'Failed to delete room');
+        State.db.rooms = State.db.rooms.filter(room => !(room.name === item.payload.roomName && room.building === item.payload.building));
+    } else if (item.type === 'file_delete' && item.payload?.fileName) {
+        const response = await fetch('/api/delete-system-file', {
+            method: 'DELETE',
+            headers: getAuthHeaders(),
+            body: JSON.stringify({ filename: item.payload.fileName })
+        });
+        if (!response.ok) throw new Error(await response.text() || 'Failed to delete file');
+    } else if (item.type === 'database_scan') {
+        const response = await fetch('/api/scan-system-files', {
+            method: 'POST',
+            headers: getAuthHeaders()
+        });
+        if (!response.ok) throw new Error(await response.text() || 'Failed to scan and sync database');
+    }
+}
+
+function formatApprovalSummary(item) {
+    const payload = item.payload || {};
+    if (item.type === 'faculty_status') return `${payload.name || 'Faculty'} marked as ${payload.active ? 'Active' : 'Inactive'}`;
+    if (item.type === 'faculty_delete') return `Delete faculty record: ${payload.name || 'Faculty'}`;
+    if (item.type === 'faculty_add') return `Add faculty profile: ${payload.faculty?.name || 'Faculty'}`;
+    if (item.type === 'faculty_edit') return `Edit faculty profile: ${payload.faculty?.name || 'Faculty'}`;
+    if (item.type === 'section_add') return `Add section: ${payload.sectionName || 'Section'}`;
+    if (item.type === 'section_delete') return `Delete section: ${payload.sectionName || 'Section'}`;
+    if (item.type === 'subject_add') return `Add subject: ${payload.subjectName || 'Subject'}`;
+    if (item.type === 'subject_edit') return `Edit subject: ${payload.subjectName || 'Subject'}`;
+    if (item.type === 'subject_delete') return `Delete subject: ${payload.subjectName || 'Subject'}`;
+    if (item.type === 'room_add') return `Add room: ${payload.roomName || 'Room'} (${payload.building || 'Building'})`;
+    if (item.type === 'room_delete') return `Delete room: ${payload.roomName || 'Room'} (${payload.building || 'Building'})`;
+    if (item.type === 'database_scan') return 'Database sync request';
+    if (item.type === 'file_upload') return `File uploaded: ${payload.fileName || 'spreadsheet'}`;
+    if (item.type === 'file_delete') return `File deleted: ${payload.fileName || 'spreadsheet'}`;
+    return item.summary || 'System change request';
+}
+
+function renderApprovalQueueModalBody() {
+    const container = document.getElementById('approval-queue-modal-body');
+    if (!container) return;
+
+    const approvals = getPendingApprovals();
+    const submitBtn = document.getElementById('global-modal-submit');
+    if (submitBtn) {
+        submitBtn.textContent = approvals.length ? 'Approve All' : 'Close';
     }
 
-    const rows = approvals.map((item, index) => {
-        const summary = (() => {
-            if (item.type === 'faculty_status') {
-                return `${item.payload.name || 'Faculty'} marked as ${item.payload.active ? 'Active' : 'Inactive'}`;
-            }
-            if (item.type === 'faculty_delete') {
-                return `Delete faculty record: ${item.payload.name || 'Faculty'}`;
-            }
-            if (item.type === 'faculty_add') {
-                return `Add faculty profile: ${item.payload.faculty?.name || 'Faculty'}`;
-            }
-            if (item.type === 'faculty_edit') {
-                return `Edit faculty profile: ${item.payload.faculty?.name || 'Faculty'}`;
-            }
-            if (item.type === 'section_add') {
-                return `Add section: ${item.payload.sectionName || 'Section'}`;
-            }
-            if (item.type === 'section_delete') {
-                return `Delete section: ${item.payload.sectionName || 'Section'}`;
-            }
-            if (item.type === 'subject_add') {
-                return `Add subject: ${item.payload.subjectName || 'Subject'}`;
-            }
-            if (item.type === 'subject_edit') {
-                return `Edit subject: ${item.payload.subjectName || 'Subject'}`;
-            }
-            if (item.type === 'subject_delete') {
-                return `Delete subject: ${item.payload.subjectName || 'Subject'}`;
-            }
-            if (item.type === 'room_add') {
-                return `Add room: ${item.payload.roomName || 'Room'} (${item.payload.building || 'Building'})`;
-            }
-            if (item.type === 'room_delete') {
-                return `Delete room: ${item.payload.roomName || 'Room'} (${item.payload.building || 'Building'})`;
-            }
-            if (item.type === 'database_scan') {
-                return 'Database sync request';
-            }
-            if (item.type === 'file_upload') {
-                return `File uploaded: ${item.payload.fileName || 'spreadsheet'}`;
-            }
-            if (item.type === 'file_delete') {
-                return `File deleted: ${item.payload.fileName || 'spreadsheet'}`;
-            }
-            return 'System change request';
-        })();
-        const requestedBy = item.requestedBy || 'Academic Aide';
-        const remarks = item.remarks ? `<div class="mt-2 text-[11px] text-slate-600"><span class="font-semibold">Aide remark:</span> ${escapeHtml(item.remarks)}</div>` : '<div class="mt-2 text-[11px] text-slate-500">No aide remark provided.</div>';
-        const isCurrentRequester = !isAcademicHeadUser() && (item.requestedByUsername === (getCurrentUserFromSession()?.username || 'aide_pq'));
+    const toolbar = `
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-2xl px-3 py-2">
+            <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+                <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                <span>Live Cross-Device Sync</span>
+            </span>
+            <button type="button" id="refresh-approval-queue-btn" class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-slate-950 bg-white hover:bg-slate-100 border border-slate-200 px-3 py-1 rounded-xl shadow-sm transition">
+                <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                <span>Refresh</span>
+            </button>
+        </div>
+    `;
 
-        return `
-            <li class="flex items-start justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3">
-                <div>
-                    <div class="text-xs font-semibold uppercase tracking-[0.15em] text-slate-400">${index + 1}</div>
-                    <div class="text-sm font-medium text-slate-700 mt-1">${summary}</div>
-                    <div class="mt-1 text-[11px] text-slate-500">Requested by: ${escapeHtml(requestedBy)}</div>
-                    ${remarks}
-                </div>
-                <div class="flex items-center gap-2 flex-shrink-0">
-                    <span class="text-[10px] font-semibold uppercase text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2 py-1">Pending</span>
-                    ${isCurrentRequester ? `<button type="button" data-cancel-approval-id="${item.id}" class="rounded-lg border border-orange-200 bg-white px-2 py-1 text-[10px] font-bold uppercase text-orange-700 hover:bg-orange-50">Cancel</button>` : `<button type="button" data-reject-approval-id="${item.id}" class="rounded-lg border border-red-200 bg-white px-2 py-1 text-[10px] font-bold uppercase text-red-700 hover:bg-red-50">Reject</button>`}
-                </div>
-            </li>
+    if (!approvals.length) {
+        container.innerHTML = toolbar + `<div class="text-sm text-slate-500 text-center py-8 bg-slate-50 rounded-2xl border border-slate-200">There are no pending changes waiting for approval.</div>`;
+    } else {
+        const currentUsername = getCurrentUserFromSession()?.username || 'aide_pq';
+        const rows = approvals.map((item, index) => {
+            const summary = formatApprovalSummary(item);
+            const requestedBy = item.requestedBy || 'Academic Aide';
+            const dateStr = item.createdAt ? new Date(item.createdAt).toLocaleString() : '';
+            const remarks = item.remarks ? `<div class="mt-2 text-[11px] text-slate-600"><span class="font-semibold">Aide remark:</span> ${escapeHtml(item.remarks)}</div>` : '<div class="mt-2 text-[11px] text-slate-500">No aide remark provided.</div>';
+            const isCurrentRequester = !isAcademicHeadUser() && (item.requestedByUsername === currentUsername);
+
+            return `
+                <li class="flex flex-col sm:flex-row sm:items-start justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3">
+                    <div>
+                        <div class="text-xs font-semibold uppercase tracking-[0.15em] text-slate-400">#${index + 1} ${dateStr ? `&middot; ${escapeHtml(dateStr)}` : ''}</div>
+                        <div class="text-sm font-semibold text-slate-800 mt-1">${escapeHtml(summary)}</div>
+                        <div class="mt-1 text-[11px] text-slate-500">Requested by: ${escapeHtml(requestedBy)}</div>
+                        ${remarks}
+                    </div>
+                    <div class="flex items-center gap-1.5 flex-shrink-0">
+                        <span class="text-[10px] font-semibold uppercase text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2 py-1">Pending</span>
+                        ${isCurrentRequester
+                            ? `<button type="button" data-cancel-approval-id="${escapeHtml(item.id)}" class="rounded-lg border border-orange-200 bg-white px-2.5 py-1 text-[10px] font-bold uppercase text-orange-700 hover:bg-orange-50">Cancel</button>`
+                            : `<button type="button" data-approve-single-id="${escapeHtml(item.id)}" class="rounded-lg border border-emerald-200 bg-emerald-600 px-2.5 py-1 text-[10px] font-bold uppercase text-white hover:bg-emerald-700">Approve</button>
+                               <button type="button" data-reject-approval-id="${escapeHtml(item.id)}" class="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[10px] font-bold uppercase text-red-700 hover:bg-red-50">Reject</button>`}
+                    </div>
+                </li>
+            `;
+        }).join('');
+
+        container.innerHTML = toolbar + `
+            <p class="text-sm text-slate-600">Review pending change requests below. Approving them applies the changes immediately across all devices.</p>
+            <ul class="space-y-3">${rows}</ul>
         `;
-    }).join('');
+    }
 
+    const refreshBtn = document.getElementById('refresh-approval-queue-btn');
+    if (refreshBtn) {
+        refreshBtn.onclick = () => syncApprovalsFromServer({ notify: false, forceRerenderModal: true });
+    }
+    container.querySelectorAll('[data-approve-single-id]').forEach(button => {
+        button.addEventListener('click', () => approveSingleApprovalRequest(button.dataset.approveSingleId));
+    });
+    container.querySelectorAll('[data-reject-approval-id]').forEach(button => {
+        button.addEventListener('click', () => rejectApprovalRequest(button.dataset.rejectApprovalId));
+    });
+    container.querySelectorAll('[data-cancel-approval-id]').forEach(button => {
+        button.addEventListener('click', () => cancelApprovalRequest(button.dataset.cancelApprovalId));
+    });
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+async function approveSingleApprovalRequest(approvalId) {
+    const pending = getPendingApprovals();
+    const item = pending.find(entry => entry.id === approvalId);
+    if (!item) return;
+
+    try {
+        await applySingleApprovalItem(item);
+        recordApprovalHistory(item, 'Approved');
+        await updateApprovalStatusOnServer(item.id, 'Approved');
+        savePendingApprovals(pending.filter(entry => entry.id !== approvalId));
+        await persistState();
+        updateApprovalButtonState();
+        await refreshLivePageData();
+        renderApprovalQueueModalBody();
+        showBanner('Change request approved and synced across devices.', 'success');
+    } catch (error) {
+        console.error('Unable to approve change request:', error);
+        showBanner(`Failed to approve change request: ${error.message || 'Server error'}`, 'error');
+    }
+}
+
+async function openApprovalQueueModal() {
     openModal({
         title: 'Changes for Approval',
-        body: `
-            <div class="space-y-4">
-                <p class="text-sm text-slate-600">Review pending change requests below. Approving them will apply the changes immediately.</p>
-                <ul class="space-y-3">${rows}</ul>
-            </div>
-        `,
-        submitLabel: 'Approve All',
+        body: `<div id="approval-queue-modal-body" class="space-y-4"><div class="text-sm text-slate-400 text-center py-6 animate-pulse">Syncing latest change requests...</div></div>`,
+        submitLabel: getPendingApprovals().length ? 'Approve All' : 'Close',
         onSubmit: async () => {
             const pending = getPendingApprovals();
             if (!pending.length) {
@@ -1531,198 +1936,38 @@ function openApprovalQueueModal() {
             }
 
             const failed = [];
-
             for (const item of pending) {
-                if (item.type === 'faculty_status') {
-                    const faculty = facultyRegistry.find(f => f.id === item.payload.facultyId);
-                    if (!faculty) {
-                        failed.push(item);
-                        continue;
-                    }
-
-                    const nextState = Boolean(item.payload.active);
-                    try {
-                        await updateFacultyStatusAPI(faculty.id, nextState);
-                        faculty.active = nextState;
-
-                        if (!nextState) {
-                            State.db.loads = (State.db.loads || []).filter(load => load.prof !== faculty.name);
-                        }
-                    } catch (error) {
-                        console.error('Unable to approve faculty status change:', error);
-                        failed.push(item);
-                    }
-                } else if (item.type === 'faculty_delete') {
-                    const faculty = facultyRegistry.find(f => f.id === item.payload.facultyId);
-                    try {
-                        await deleteFacultyFromAPI(item.payload.facultyId);
-                        if (faculty) {
-                            const facultyIndex = facultyRegistry.indexOf(faculty);
-                            if (facultyIndex !== -1) facultyRegistry.splice(facultyIndex, 1);
-                            State.db.loads = (State.db.loads || []).filter(load => load.prof !== item.payload.name);
-                            Object.values(State.db.programs || {}).forEach(program => {
-                                if (program.profs) {
-                                    program.profs = program.profs.filter(name => name !== item.payload.name);
-                                }
-                            });
-                        }
-                    } catch (error) {
-                        console.error('Unable to approve faculty deletion:', error);
-                        failed.push(item);
-                    }
-                } else if (item.type === 'faculty_add') {
-                    try {
-                        await updateFacultyAPI(item.payload.faculty);
-                        const faculty = item.payload.faculty;
-                        if (!facultyRegistry.some(existing => existing.id === faculty.id)) facultyRegistry.push(faculty);
-                        faculty.program.split(',').map(programName => programName.trim()).filter(Boolean).forEach(programName => {
-                            if (!State.db.programs[programName]) State.db.programs[programName] = { profs: [], sections: [], subjects: {} };
-                            if (!State.db.programs[programName].profs.includes(faculty.name)) State.db.programs[programName].profs.push(faculty.name);
-                        });
-                    } catch (error) {
-                        console.error('Unable to approve faculty addition:', error);
-                        failed.push(item);
-                    }
-                } else if (item.type === 'faculty_edit') {
-                    try {
-                        await updateFacultyAPI(item.payload.faculty);
-                        const faculty = facultyRegistry.find(existing => existing.id === item.payload.facultyId);
-                        if (!faculty) throw new Error('Faculty not found locally');
-                        const oldName = faculty.name;
-                        const oldProgram = faculty.program;
-                        Object.assign(faculty, item.payload.faculty);
-                        oldProgram.split(',').map(programName => programName.trim()).filter(Boolean).forEach(programName => {
-                            const program = State.db.programs[programName];
-                            if (program) program.profs = (program.profs || []).filter(name => name !== oldName);
-                        });
-                        faculty.program.split(',').map(programName => programName.trim()).filter(Boolean).forEach(programName => {
-                            if (!State.db.programs[programName]) State.db.programs[programName] = { profs: [], sections: [], subjects: {} };
-                            const program = State.db.programs[programName];
-                            if (!program.profs.includes(faculty.name)) program.profs.push(faculty.name);
-                        });
-                    } catch (error) {
-                        console.error('Unable to approve faculty edit:', error);
-                        failed.push(item);
-                    }
-                } else if (item.type === 'section_add') {
-                    try {
-                        await createSectionAPI(item.payload.programName, item.payload.sectionName);
-                        const program = State.db.programs[item.payload.programName];
-                        if (program && !program.sections.includes(item.payload.sectionName)) program.sections.push(item.payload.sectionName);
-                    } catch (error) {
-                        console.error('Unable to approve section addition:', error);
-                        failed.push(item);
-                    }
-                } else if (item.type === 'section_delete') {
-                    try {
-                        await deleteSectionAPI(item.payload.programName, item.payload.sectionName);
-                        const program = State.db.programs[item.payload.programName];
-                        if (program) program.sections = (program.sections || []).filter(section => section !== item.payload.sectionName);
-                    } catch (error) {
-                        console.error('Unable to approve section deletion:', error);
-                        failed.push(item);
-                    }
-                } else if (item.type === 'subject_add') {
-                    try {
-                        await createSubjectAPI(item.payload.apiPayload);
-                        const program = State.db.programs[item.payload.programName];
-                        if (!program.subjects) program.subjects = {};
-                        if (!program.subjects[item.payload.yearLevel]) program.subjects[item.payload.yearLevel] = {};
-                        if (!program.subjects[item.payload.yearLevel][item.payload.semester]) program.subjects[item.payload.yearLevel][item.payload.semester] = [];
-                        program.subjects[item.payload.yearLevel][item.payload.semester].push({ name: item.payload.subjectName, units: item.payload.units });
-                    } catch (error) {
-                        console.error('Unable to approve subject addition:', error);
-                        failed.push(item);
-                    }
-                } else if (item.type === 'subject_edit') {
-                    try {
-                        await updateSubjectAPI(item.payload.apiPayload);
-                        const program = State.db.programs[item.payload.programName];
-                        const oldSubjects = program?.subjects?.[item.payload.oldYearLevel]?.[item.payload.oldSemester];
-                        const subject = oldSubjects?.find(entry => entry.name === item.payload.oldSubjectName);
-                        if (!subject) throw new Error('Subject not found locally');
-                        oldSubjects.splice(oldSubjects.indexOf(subject), 1);
-                        if (!program.subjects[item.payload.yearLevel]) program.subjects[item.payload.yearLevel] = {};
-                        if (!program.subjects[item.payload.yearLevel][item.payload.semester]) program.subjects[item.payload.yearLevel][item.payload.semester] = [];
-                        program.subjects[item.payload.yearLevel][item.payload.semester].push({ name: item.payload.subjectName, units: item.payload.units });
-                    } catch (error) {
-                        console.error('Unable to approve subject edit:', error);
-                        failed.push(item);
-                    }
-                } else if (item.type === 'subject_delete') {
-                    try {
-                        await deleteSubjectAPI(item.payload.apiPayload);
-                        const program = State.db.programs[item.payload.programName];
-                        const subjects = program?.subjects?.[item.payload.yearLevel]?.[item.payload.semester];
-                        if (!subjects) throw new Error('Subject not found locally');
-                        const subjectIndex = subjects.findIndex(entry => entry.name === item.payload.subjectName);
-                        if (subjectIndex === -1) throw new Error('Subject not found locally');
-                        subjects.splice(subjectIndex, 1);
-                    } catch (error) {
-                        console.error('Unable to approve subject deletion:', error);
-                        failed.push(item);
-                    }
-                } else if (item.type === 'room_add') {
-                    try {
-                        const response = await fetch('/api/rooms', {
-                            method: 'POST', headers: getAuthHeaders(),
-                            body: JSON.stringify({ name: item.payload.roomName, building: item.payload.building })
-                        });
-                        if (!response.ok) throw new Error(await response.text() || 'Failed to add room');
-                        if (!State.db.rooms.some(room => room.name === item.payload.roomName && room.building === item.payload.building)) {
-                            State.db.rooms.push({ name: item.payload.roomName, building: item.payload.building });
-                        }
-                    } catch (error) {
-                        console.error('Unable to approve room addition:', error);
-                        failed.push(item);
-                    }
-                } else if (item.type === 'room_delete') {
-                    try {
-                        const response = await fetch('/api/rooms', {
-                            method: 'DELETE', headers: getAuthHeaders(),
-                            body: JSON.stringify({ name: item.payload.roomName })
-                        });
-                        if (!response.ok) throw new Error(await response.text() || 'Failed to delete room');
-                        State.db.rooms = State.db.rooms.filter(room => !(room.name === item.payload.roomName && room.building === item.payload.building));
-                    } catch (error) {
-                        console.error('Unable to approve room deletion:', error);
-                        failed.push(item);
-                    }
-                }
-                if (!failed.some(failedItem => failedItem.id === item.id)) {
+                try {
+                    await applySingleApprovalItem(item);
                     recordApprovalHistory(item, 'Approved');
+                    await updateApprovalStatusOnServer(item.id, 'Approved');
+                } catch (error) {
+                    console.error(`Unable to approve ${item.type}:`, error);
+                    failed.push(item);
                 }
             }
 
             if (failed.length) {
-                const remaining = pending.filter(item => !failed.some(failedItem => failedItem.id === item.id));
-                savePendingApprovals(remaining);
+                savePendingApprovals(failed);
                 updateApprovalButtonState();
                 showBanner('Some changes could not be applied. Please review and retry failing requests.', 'error');
             } else {
                 savePendingApprovals([]);
-                showBanner('Pending changes approved and implemented successfully.', 'success');
+                showBanner('Pending changes approved and synced across all devices.', 'success');
             }
 
             await persistState();
             updateApprovalButtonState();
-            if (typeof renderFacultyStatusPage === 'function') renderFacultyStatusPage();
-            if (typeof renderDashboard === 'function') renderDashboard();
-            if (typeof renderProgramResources === 'function') renderProgramResources();
+            await refreshLivePageData();
             closeModal();
         }
     });
 
-    document.querySelectorAll('[data-reject-approval-id]').forEach(button => {
-        button.addEventListener('click', () => rejectApprovalRequest(button.dataset.rejectApprovalId));
-    });
-
-    document.querySelectorAll('[data-cancel-approval-id]').forEach(button => {
-        button.addEventListener('click', () => cancelApprovalRequest(button.dataset.cancelApprovalId));
-    });
+    renderApprovalQueueModalBody();
+    await syncApprovalsFromServer({ notify: false, forceRerenderModal: true });
 }
 
-function rejectApprovalRequest(approvalId) {
+async function rejectApprovalRequest(approvalId) {
     const pending = getPendingApprovals();
     const rejected = pending.find(item => item.id === approvalId);
     if (!rejected) return;
@@ -1730,12 +1975,14 @@ function rejectApprovalRequest(approvalId) {
     recordApprovalHistory(rejected, 'Rejected');
     savePendingApprovals(pending.filter(item => item.id !== approvalId));
     updateApprovalButtonState();
-    closeModal();
+    await updateApprovalStatusOnServer(approvalId, 'Rejected');
     showBanner('Change request rejected.', 'info');
-    if (getPendingApprovals().length) openApprovalQueueModal();
+    if (document.getElementById('approval-queue-modal-body')) {
+        renderApprovalQueueModalBody();
+    }
 }
 
-function cancelApprovalRequest(approvalId) {
+async function cancelApprovalRequest(approvalId) {
     const pending = getPendingApprovals();
     const cancelled = pending.find(item => item.id === approvalId);
     if (!cancelled) return;
@@ -1743,9 +1990,14 @@ function cancelApprovalRequest(approvalId) {
     recordApprovalHistory({ ...cancelled, status: 'Cancelled' }, 'Cancelled');
     savePendingApprovals(pending.filter(item => item.id !== approvalId));
     updateApprovalButtonState();
-    closeModal();
+    await updateApprovalStatusOnServer(approvalId, 'Cancelled');
     showBanner('Pending request cancelled successfully.', 'info');
-    if (getPendingApprovals().length) openApprovalQueueModal();
+    if (document.getElementById('approval-queue-modal-body')) {
+        renderApprovalQueueModalBody();
+    }
+    if (document.getElementById('approval-history-modal-body')) {
+        renderApprovalHistoryModalBody();
+    }
 }
 
 function approvalHistorySummary(item) {
@@ -1764,14 +2016,31 @@ function approvalHistorySummary(item) {
     if (item.type === 'file_upload') return `Upload file: ${payload.fileName || 'File'}`;
     if (item.type === 'file_delete') return `Delete file: ${payload.fileName || 'File'}`;
     if (item.type === 'database_scan') return 'Database synchronization';
-    return 'System change request';
+    return item.summary || 'System change request';
 }
 
-function openApprovalHistoryModal() {
+function renderApprovalHistoryModalBody() {
+    const container = document.getElementById('approval-history-modal-body');
+    if (!container) return;
+
     const history = getApprovalHistory().slice().reverse();
     const currentUser = getCurrentUserFromSession() || {};
     const currentUsername = currentUser.username || 'aide_pq';
-    const body = history.length
+
+    const toolbar = `
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-2xl px-3 py-2 mb-3">
+            <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+                <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                <span>Live Cross-Device Sync</span>
+            </span>
+            <button type="button" id="refresh-approval-history-btn" class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-slate-950 bg-white hover:bg-slate-100 border border-slate-200 px-3 py-1 rounded-xl shadow-sm transition">
+                <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                <span>Refresh</span>
+            </button>
+        </div>
+    `;
+
+    const listHtml = history.length
         ? `<div class="space-y-3">${history.map(item => {
             const statusClass = item.status === 'Approved'
                 ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
@@ -1780,34 +2049,47 @@ function openApprovalHistoryModal() {
                     : item.status === 'Cancelled'
                         ? 'bg-orange-50 text-orange-700 border-orange-200'
                         : 'bg-amber-50 text-amber-700 border-amber-200';
-            const date = new Date(item.updatedAt || item.createdAt || Date.now()).toLocaleString();
+            const parsedDate = new Date(item.updatedAt || item.createdAt || Date.now());
+            const date = isNaN(parsedDate.getTime()) ? 'Just now' : parsedDate.toLocaleString();
             const canCancel = item.status === 'Pending' && !isAcademicHeadUser() && (item.requestedByUsername === currentUsername || item.requestedBy === (currentUser.displayName || currentUsername));
             const remarks = item.remarks ? `<div class="mt-2 text-[11px] text-slate-600"><span class="font-semibold">Aide remark:</span> ${escapeHtml(item.remarks)}</div>` : '<div class="mt-2 text-[11px] text-slate-500">No aide remark provided.</div>';
             return `<div class="flex items-start justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3">
                 <div>
-                    <div class="text-sm font-semibold text-slate-800">${approvalHistorySummary(item)}</div>
-                    <div class="mt-1 text-xs text-slate-500">${date}</div>
+                    <div class="text-sm font-semibold text-slate-800">${escapeHtml(approvalHistorySummary(item))}</div>
+                    <div class="mt-1 text-xs text-slate-500">${escapeHtml(date)}</div>
                     <div class="mt-1 text-[11px] text-slate-500">Requested by: ${escapeHtml(item.requestedBy || 'Academic Aide')}</div>
                     ${remarks}
                 </div>
                 <div class="flex flex-col items-end gap-2">
-                    <span class="rounded-full border px-2 py-1 text-[10px] font-bold uppercase ${statusClass}">${item.status}</span>
-                    ${canCancel ? `<button type="button" data-cancel-history-id="${item.id}" class="rounded-lg border border-orange-200 bg-white px-2 py-1 text-[10px] font-bold uppercase text-orange-700 hover:bg-orange-50">Cancel</button>` : ''}
+                    <span class="rounded-full border px-2 py-1 text-[10px] font-bold uppercase ${statusClass}">${escapeHtml(item.status || 'Pending')}</span>
+                    ${canCancel ? `<button type="button" data-cancel-history-id="${escapeHtml(item.id)}" class="rounded-lg border border-orange-200 bg-white px-2 py-1 text-[10px] font-bold uppercase text-orange-700 hover:bg-orange-50">Cancel</button>` : ''}
                 </div>
             </div>`;
         }).join('')}</div>`
-        : '<div class="text-sm text-slate-600">No change requests have been submitted yet.</div>';
+        : '<div class="text-sm text-slate-500 text-center py-8 bg-slate-50 rounded-2xl border border-slate-200">No change requests have been submitted yet.</div>';
 
+    container.innerHTML = toolbar + listHtml;
+
+    const refreshBtn = document.getElementById('refresh-approval-history-btn');
+    if (refreshBtn) {
+        refreshBtn.onclick = () => syncApprovalsFromServer({ notify: false, forceRerenderModal: true });
+    }
+    container.querySelectorAll('[data-cancel-history-id]').forEach(button => {
+        button.addEventListener('click', () => cancelApprovalRequest(button.dataset.cancelHistoryId));
+    });
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+async function openApprovalHistoryModal() {
     openModal({
         title: 'Request History',
-        body,
+        body: `<div id="approval-history-modal-body"><div class="text-sm text-slate-400 text-center py-6 animate-pulse">Syncing latest request history...</div></div>`,
         submitLabel: 'Close',
         onSubmit: closeModal
     });
 
-    document.querySelectorAll('[data-cancel-history-id]').forEach(button => {
-        button.addEventListener('click', () => cancelApprovalRequest(button.dataset.cancelHistoryId));
-    });
+    renderApprovalHistoryModalBody();
+    await syncApprovalsFromServer({ notify: false, forceRerenderModal: true });
 }
 
 function setPageAccessRestrictions() {
@@ -6686,6 +6968,12 @@ async function initApp() {
     } catch (_) {}
     initializeSystemModules();
     updateSidebarUser();
+
+    // Sync cross-device change requests immediately on load & start real-time background polling
+    if (getCurrentUserFromSession()?.token) {
+        await syncApprovalsFromServer({ notify: false });
+        startCrossDeviceSync();
+    }
 
     State.isLoaded = true;
     document.dispatchEvent(new CustomEvent('appStateLoaded'));
