@@ -69,7 +69,7 @@ const storage = multer.diskStorage({
         cb(null, dir);
     },
     filename: (req, file, cb) => {
-        cb(null, file.originalname);
+        cb(null, path.basename(file.originalname));
     }
 });
 const upload = multer({ storage });
@@ -116,9 +116,10 @@ app.post('/api/upload-system-file', upload.single('file'), (req, res) => {
 // 3. DELETE /api/delete-system-file: Delete Excel or ODS file
 app.delete('/api/delete-system-file', (req, res) => {
     try {
-        const { filename } = req.body;
-        if (!filename) return res.status(400).json({ error: 'Missing filename' });
-        const filePath = path.join(__dirname, 'System_content_info', filename);
+        const rawFilename = req.body?.filename;
+        if (!rawFilename) return res.status(400).json({ error: 'Missing filename' });
+        const safeFilename = path.basename(String(rawFilename));
+        const filePath = path.join(__dirname, 'System_content_info', safeFilename);
         if (fs.existsSync(filePath)) {
             fs.unlinkSync(filePath);
             res.json({ success: true });
@@ -131,13 +132,29 @@ app.delete('/api/delete-system-file', (req, res) => {
     }
 });
 
-// 4. POST /api/scan-system-files: Excel database scanning & hydration engine
+// Helper: commit Firestore operations in chunks (max 400 per batch; Firestore limit is 500)
+async function commitFirestoreOps(db, ops) {
+    const CHUNK_SIZE = 400;
+    for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+        const batch = db.batch();
+        const chunk = ops.slice(i, i + CHUNK_SIZE);
+        for (const op of chunk) {
+            if (op.type === 'delete') {
+                batch.delete(op.ref);
+            } else {
+                batch.set(op.ref, op.data, op.options || { merge: true });
+            }
+        }
+        await batch.commit();
+    }
+}
+
+// 4. POST /api/scan-system-files: Excel database scanning & hydration engine (MySQL + Cloud Firestore)
 app.post('/api/scan-system-files', async (req, res) => {
-    const trx = await knex.transaction();
     try {
         const dir = path.join(__dirname, 'System_content_info');
         if (!fs.existsSync(dir)) {
-            throw new Error('System_content_info directory does not exist.');
+            fs.mkdirSync(dir, { recursive: true });
         }
         const files = fs.readdirSync(dir);
 
@@ -146,21 +163,18 @@ app.post('/api/scan-system-files', async (req, res) => {
         const facultyToInsert = [];
         const sectionsToInsert = [];
         const subjectsToInsert = [];
-        const loadsToInsert = [];
 
         // Unique trackers to prevent duplicates
         const roomNamesSet = new Set();
-        const facultyNamesSet = new Set();
         const sectionKeysSet = new Set();
         const subjectKeysSet = new Set();
-        const loadKeysSet = new Set();
 
         // ----------------------------------------------------
-        // A. Parse Rooms Assigned Spreadsheet
+        // A. Parse Rooms Assigned Spreadsheet (bookSheets: true avoids loading 3.8MB of cells)
         // ----------------------------------------------------
         const roomFile = files.find(f => (f.toUpperCase().includes('ROOM-ASSIGNED') || f.toUpperCase().includes('ROOM')) && (f.endsWith('.xlsx') || f.endsWith('.ods')));
         if (roomFile) {
-            const workbook = xlsx.readFile(path.join(dir, roomFile));
+            const workbook = xlsx.readFile(path.join(dir, roomFile), { bookSheets: true });
             workbook.SheetNames.forEach(sheetName => {
                 const cleanName = sheetName.trim();
                 if (!cleanName || roomNamesSet.has(cleanName)) return;
@@ -182,7 +196,7 @@ app.post('/api/scan-system-files', async (req, res) => {
         // ----------------------------------------------------
         const facultyFile = files.find(f => (f.toUpperCase().includes('FACULTY-PROFILE') || f.toUpperCase().includes('FACULTY PROFILE') || f.toUpperCase().includes('FACULTY_PROFILE') || f.toUpperCase().includes('FACULTY')) && (f.endsWith('.xlsx') || f.endsWith('.ods')));
         if (facultyFile) {
-            const workbook = xlsx.readFile(path.join(dir, facultyFile));
+            const workbook = xlsx.readFile(path.join(dir, facultyFile), { cellStyles: false, cellHTML: false, cellFormula: false });
 
             const normalizeFacultySheetProgram = (sheetName) => {
                 const upper = sheetName.toUpperCase().replace(/\s+/g, ' ').trim();
@@ -367,7 +381,7 @@ app.post('/api/scan-system-files', async (req, res) => {
         };
 
         for (const file of curriculumFiles) {
-            const workbook = xlsx.readFile(path.join(dir, file));
+            const workbook = xlsx.readFile(path.join(dir, file), { cellStyles: false, cellHTML: false, cellFormula: false });
             let fileDefaultSemester = '1st Semester';
             if (file.toLowerCase().includes('second') || file.toLowerCase().includes('2nd') || file.toLowerCase().includes('2sem')) {
                 fileDefaultSemester = '2nd Semester';
@@ -514,9 +528,10 @@ app.post('/api/scan-system-files', async (req, res) => {
         }
 
         // ----------------------------------------------------
-        // D. Commit to Database inside Transaction
+        // D. Commit to Database (MySQL if available + Cloud Firestore)
+        // NOTE: LOADS ARE NEVER GENERATED OR MODIFIED DURING FILE IMPORT!
+        // Loads are created exclusively during the faculty loading / scheduling process.
         // ----------------------------------------------------
-        // Standard Programs seed
         const standardPrograms = [
             { name: 'Information Technology' },
             { name: 'Computer Engineering' },
@@ -524,31 +539,130 @@ app.post('/api/scan-system-files', async (req, res) => {
             { name: 'Office Administration' },
             { name: 'General Education' }
         ];
-        await trx('programs').insert(standardPrograms).onConflict('name').merge();
 
-        if (roomsToInsert.length > 0) {
-            await trx('rooms').del();
-            await trx('rooms').insert(roomsToInsert);
-        }
-        if (facultyToInsert.length > 0) {
-            await trx('faculty').del();
-            await trx('faculty').insert(facultyToInsert);
-        }
-        if (sectionsToInsert.length > 0) {
-            await trx('program_sections').del();
-            await trx('program_sections').insert(sectionsToInsert);
-        }
-        if (subjectsToInsert.length > 0) {
-            await trx('program_subjects').del();
-            await trx('program_subjects').insert(subjectsToInsert);
+        let mysqlSynced = false;
+        let firestoreSynced = false;
+        let lastSyncError = null;
+
+        // D1. Local MySQL Transaction (skipped automatically in Cloud/Render environments)
+        if (knex.isMySqlAvailable() !== false) {
+            let trx = null;
+            try {
+                trx = await knex.transaction();
+                await trx('programs').insert(standardPrograms).onConflict('name').merge();
+
+                if (roomsToInsert.length > 0) {
+                    await trx('rooms').del();
+                    await trx('rooms').insert(roomsToInsert);
+                }
+                if (facultyToInsert.length > 0) {
+                    await trx('faculty').del();
+                    await trx('faculty').insert(facultyToInsert);
+                }
+                if (sectionsToInsert.length > 0) {
+                    await trx('program_sections').del();
+                    await trx('program_sections').insert(sectionsToInsert);
+                }
+                if (subjectsToInsert.length > 0) {
+                    await trx('program_subjects').del();
+                    await trx('program_subjects').insert(subjectsToInsert);
+                }
+
+                await trx.commit();
+                mysqlSynced = true;
+            } catch (dbErr) {
+                if (trx) {
+                    try { await trx.rollback(); } catch (_) { }
+                }
+                knex.setMySqlUnavailable();
+                lastSyncError = dbErr;
+                console.warn('Knex Scan and Sync failed, syncing to Cloud Firestore:', dbErr.message);
+            }
         }
 
-        // NOTE: LOADS ARE NEVER GENERATED OR MODIFIED DURING FILE IMPORT!
-        // Loads are created exclusively during the faculty loading / scheduling process.
+        // D2. Cloud Firestore Sync (Primary on Render / Firebase, mirrored when running locally)
+        try {
+            const { db, sanitizeDocId } = require('./config/firestore');
+            const fsOps = [];
 
-        await trx.commit();
+            // 1. Sync Rooms
+            if (roomsToInsert.length > 0) {
+                const newRoomIds = new Set(roomsToInsert.map(r => sanitizeDocId(r.name)));
+                const existingRoomsSnap = await db.collection('rooms').get();
+                existingRoomsSnap.docs.forEach(doc => {
+                    if (!newRoomIds.has(doc.id)) {
+                        fsOps.push({ type: 'delete', ref: doc.ref });
+                    }
+                });
+                roomsToInsert.forEach(room => {
+                    fsOps.push({
+                        type: 'set',
+                        ref: db.collection('rooms').doc(sanitizeDocId(room.name)),
+                        data: { name: room.name, building: room.building },
+                        options: { merge: true }
+                    });
+                });
+            }
+
+            // 2. Sync Faculty (merge preserves manually updated emails/rates while removing deleted entries)
+            if (facultyToInsert.length > 0) {
+                const newFacultyIds = new Set(facultyToInsert.map(f => sanitizeDocId(f.id)));
+                const existingFacultySnap = await db.collection('faculty').get();
+                existingFacultySnap.docs.forEach(doc => {
+                    if (!newFacultyIds.has(doc.id)) {
+                        fsOps.push({ type: 'delete', ref: doc.ref });
+                    }
+                });
+                facultyToInsert.forEach(f => {
+                    fsOps.push({
+                        type: 'set',
+                        ref: db.collection('faculty').doc(sanitizeDocId(f.id)),
+                        data: { ...f, active: Boolean(f.active) },
+                        options: { merge: true }
+                    });
+                });
+            }
+
+            // 3. Sync Programs, Sections, and Subjects
+            const programNamesSet = new Set(standardPrograms.map(p => p.name));
+            sectionsToInsert.forEach(s => { if (s.program_name) programNamesSet.add(s.program_name); });
+            subjectsToInsert.forEach(s => { if (s.program_name) programNamesSet.add(s.program_name); });
+
+            for (const progName of programNamesSet) {
+                const payload = { name: progName };
+                if (sectionsToInsert.length > 0) {
+                    payload.sections = sectionsToInsert
+                        .filter(s => s.program_name === progName)
+                        .map(s => s.section_name);
+                }
+                if (subjectsToInsert.length > 0) {
+                    payload.subjects = subjectsToInsert
+                        .filter(s => s.program_name === progName);
+                }
+                fsOps.push({
+                    type: 'set',
+                    ref: db.collection('programs').doc(sanitizeDocId(progName)),
+                    data: payload,
+                    options: { merge: true }
+                });
+            }
+
+            if (fsOps.length > 0) {
+                await commitFirestoreOps(db, fsOps);
+            }
+            firestoreSynced = true;
+        } catch (fsErr) {
+            lastSyncError = fsErr;
+            console.warn('Firestore Scan and Sync warning:', fsErr.message);
+        }
+
+        if (!mysqlSynced && !firestoreSynced) {
+            throw lastSyncError || new Error('Database synchronization failed for both MySQL and Cloud Firestore.');
+        }
+
         res.json({
             success: true,
+            storage: mysqlSynced && firestoreSynced ? 'mysql+firestore' : (firestoreSynced ? 'firestore' : 'mysql'),
             summary: {
                 rooms: roomsToInsert.length,
                 faculty: facultyToInsert.length,
@@ -558,7 +672,6 @@ app.post('/api/scan-system-files', async (req, res) => {
             }
         });
     } catch (err) {
-        await trx.rollback();
         console.error('Scan and Sync error:', err);
         res.status(500).json({ error: err.message || 'Excel scanning failure' });
     }

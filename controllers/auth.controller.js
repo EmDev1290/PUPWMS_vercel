@@ -10,7 +10,7 @@ exports.login = async (req, res) => {
         if (!username || !password) {
             return res.status(400).json({ error: 'Username and password are required' });
         }
-        
+
         let user = null;
         if (knex.isMySqlAvailable() !== false) {
             try {
@@ -20,7 +20,7 @@ exports.login = async (req, res) => {
                 console.warn('Knex user query failed, falling back to Firestore:', dbErr.message);
             }
         }
-        
+
         if (!user) {
             try {
                 const { db } = require('../config/firestore');
@@ -40,13 +40,13 @@ exports.login = async (req, res) => {
         if (!passwordMatch) {
             return res.status(400).json({ error: 'Invalid username or password' });
         }
-        
+
         const token = jwt.sign(
             { username: user.username, role: user.role, displayName: user.display_name },
             JWT_SECRET,
             { expiresIn: '8h' }
         );
-        
+
         res.json({
             success: true,
             username: user.username,
@@ -63,7 +63,7 @@ exports.login = async (req, res) => {
 exports.forgotPassword = async (req, res) => {
     try {
         const { username, idNumber, fullName, newPassword } = req.body;
-        
+
         if (!username || !idNumber || !fullName || !newPassword) {
             return res.status(400).json({ error: 'Username, ID Number, Full Name, and new password are required' });
         }
@@ -108,19 +108,19 @@ exports.changeCredentials = async (req, res) => {
         if (!passwordMatch) {
             return res.status(400).json({ error: 'Incorrect current password' });
         }
-        
+
         const updateData = {
             username: newUsername,
             display_name: newUsername
         };
-        
+
         if (newPassword && newPassword.trim() !== '') {
             if (typeof newPassword !== 'string' || newPassword.length < 8) {
                 return res.status(400).json({ error: 'New password must be at least 8 characters long.' });
             }
             updateData.password_hash = bcrypt.hashSync(newPassword, 10);
         }
-        
+
         await knex('users').where({ username: currentUsername }).update(updateData);
         res.json({
             success: true,

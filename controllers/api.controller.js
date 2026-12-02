@@ -21,7 +21,7 @@ const getYearLevelForSection = section => {
     return '1st Year';
 };
 const isValidSemester = value => ['1', '2', '1st Semester', '2nd Semester', 'Summer Term', 'Bridging'].includes(String(value));
-const isValidId = value => /^\d+$/.test(String(value));
+const isValidId = value => /^[a-zA-Z0-9_\-]+$/.test(String(value));
 
 const normalizeProgramCode = name => {
     if (!name) return '';
@@ -1023,17 +1023,52 @@ exports.getEmails = async (req, res) => {
             try {
                 const { db } = require('../config/firestore');
                 const snap = await db.collection('emails').get();
-                emails = snap.docs.map(d => d.data());
-            } catch (fsErr) { }
+                emails = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+            } catch (fsErr) {
+                console.warn('Firestore getEmails warning:', fsErr.message);
+            }
         }
 
-        res.json(emails.map(e => ({
-            ...e,
-            recipient_email: e.recipient_email || e.recipient || '',
-            recipient_name: e.recipient_name || '',
-            sent_by: e.sent_by || 'Academic Head',
-            status: e.status || 'sent'
-        })));
+        // Sort descending by timestamp/id so newest emails always appear on top
+        emails.sort((a, b) => {
+            const getTime = item => {
+                if (!item) return 0;
+                if (item.created_at) {
+                    if (typeof item.created_at.toDate === 'function') return item.created_at.toDate().getTime();
+                    if (item.created_at._seconds) return item.created_at._seconds * 1000;
+                    const p = new Date(item.created_at).getTime();
+                    if (!isNaN(p)) return p;
+                }
+                if (item.id && !isNaN(Number(item.id))) return Number(item.id);
+                return 0;
+            };
+            return getTime(b) - getTime(a);
+        });
+
+        res.json(emails.map(e => {
+            let isoCreatedAt = new Date().toISOString();
+            if (e.created_at) {
+                if (typeof e.created_at.toDate === 'function') isoCreatedAt = e.created_at.toDate().toISOString();
+                else if (e.created_at._seconds) isoCreatedAt = new Date(e.created_at._seconds * 1000).toISOString();
+                else {
+                    const d = new Date(e.created_at);
+                    if (!isNaN(d.getTime())) isoCreatedAt = d.toISOString();
+                }
+            } else if (e.id && !isNaN(Number(e.id))) {
+                const d = new Date(Number(e.id));
+                if (!isNaN(d.getTime())) isoCreatedAt = d.toISOString();
+            }
+
+            return {
+                ...e,
+                id: e.id,
+                recipient_email: e.recipient_email || e.recipient || '',
+                recipient_name: e.recipient_name || '',
+                sent_by: e.sent_by || 'Academic Head',
+                status: e.status || 'sent',
+                created_at: isoCreatedAt
+            };
+        }));
     } catch (err) {
         console.error('Error fetching emails:', err);
         res.status(500).json({ error: err.message });
@@ -1268,7 +1303,16 @@ exports.createEmail = async (req, res) => {
             await db.collection('emails').doc(String(savedId)).set(insertData, { merge: true });
         } catch (fsErr) { }
 
-        res.json({ success: true, id: savedId, delivery });
+        res.json({
+            success: true,
+            id: savedId,
+            email: {
+                ...insertData,
+                id: savedId,
+                created_at: insertData.created_at ? insertData.created_at.toISOString() : new Date().toISOString()
+            },
+            delivery
+        });
     } catch (err) {
         console.error('Error saving/sending email:', err);
         res.status(500).json({ error: err.message });

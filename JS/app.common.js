@@ -3421,6 +3421,10 @@ function ensureModalRoot() {
 }
 
 function closeModal() {
+    if (window._emailPollInterval) {
+        clearInterval(window._emailPollInterval);
+        window._emailPollInterval = null;
+    }
     const root = document.getElementById('global-modal-root');
     if (!root) return;
     root.classList.add('hidden');
@@ -7251,18 +7255,295 @@ function openSignatoryManagementModal() {
         });
 }
 
+// Real-Time Email Management Dashboard State
+window._loadedEmails = window._loadedEmails || [];
+window._emailStatusFilter = 'all';
+window._emailSearchFilter = '';
+window._emailPollInterval = null;
+
+function formatEmailTimestamp(isoStr) {
+    if (!isoStr) return 'N/A';
+    const d = new Date(isoStr);
+    if (isNaN(d.getTime())) return 'N/A';
+    const now = Date.now();
+    const diffSec = Math.floor((now - d.getTime()) / 1000);
+    if (diffSec < 45) return '<span class="text-emerald-600 font-bold animate-pulse">Just now</span>';
+    if (diffSec < 3600) return `<span class="text-emerald-700 font-medium">${Math.floor(diffSec / 60)}m ago</span>`;
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) + ' ' + d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+}
+
+function recordEmailDispatched(emailData) {
+    if (!emailData) return;
+    if (!Array.isArray(window._loadedEmails)) window._loadedEmails = [];
+    const targetEmail = (emailData.recipient_email || emailData.recipient || '').trim();
+    const newRecord = {
+        id: emailData.id || `local-${Date.now()}`,
+        recipient: targetEmail,
+        recipient_email: targetEmail,
+        recipient_name: (emailData.recipient_name || '').trim(),
+        subject: emailData.subject || 'Official PUP Schedule/Workload',
+        body: emailData.body || '',
+        status: emailData.status || 'sent',
+        sent_by: emailData.sent_by || (typeof getCurrentUserFromSession === 'function' ? (getCurrentUserFromSession()?.displayName || 'Academic Head') : 'Academic Head'),
+        created_at: emailData.created_at || new Date().toISOString()
+    };
+
+    // Avoid duplicates if matching ID exists
+    const existingIdx = window._loadedEmails.findIndex(e => String(e.id) === String(newRecord.id));
+    if (existingIdx !== -1) {
+        window._loadedEmails[existingIdx] = { ...window._loadedEmails[existingIdx], ...newRecord };
+    } else {
+        window._loadedEmails.unshift(newRecord);
+    }
+
+    // If modal is actively open, re-render immediately
+    if (document.getElementById('email-table-tbody')) {
+        renderEmailsTable();
+    }
+    const syncStatus = document.getElementById('manage-emails-sync-status');
+    if (syncStatus) {
+        syncStatus.textContent = 'Updated just now';
+    }
+}
+window.recordEmailDispatched = recordEmailDispatched;
+
+function filterEmailsList(query) {
+    window._emailSearchFilter = (query || '').toLowerCase().trim();
+    renderEmailsTable();
+}
+window.filterEmailsList = filterEmailsList;
+
+function setEmailStatusFilter(status) {
+    window._emailStatusFilter = status || 'all';
+    document.querySelectorAll('[data-email-filter-btn]').forEach(btn => {
+        const isCurrent = btn.dataset.emailFilterBtn === window._emailStatusFilter;
+        btn.className = isCurrent
+            ? 'px-3 py-1 rounded-lg text-xs font-bold bg-[#7f0000] text-white shadow-sm transition'
+            : 'px-3 py-1 rounded-lg text-xs font-medium bg-white text-slate-600 hover:bg-slate-100 border border-slate-200 transition';
+    });
+    renderEmailsTable();
+}
+window.setEmailStatusFilter = setEmailStatusFilter;
+
+async function deleteEmailLog(emailId) {
+    if (!confirm('Are you sure you want to remove this email log record?')) return;
+    window._loadedEmails = (window._loadedEmails || []).filter(e => String(e.id) !== String(emailId));
+    renderEmailsTable();
+    try {
+        await apiFetch(`/api/emails/${emailId}`, { method: 'DELETE' });
+        showBanner('Email log record removed.', 'info');
+    } catch (err) {
+        console.warn('Failed to delete email record from server:', err);
+    }
+}
+window.deleteEmailLog = deleteEmailLog;
+
+function renderEmailsTable() {
+    const tbody = document.getElementById('email-table-tbody');
+    const countBadge = document.getElementById('email-total-count-badge');
+    const emptyState = document.getElementById('email-table-empty');
+    if (!tbody) return;
+
+    const all = window._loadedEmails || [];
+    if (countBadge) {
+        countBadge.textContent = `${all.length} total`;
+    }
+
+    // Update filter counts
+    const countAll = all.length;
+    const countSent = all.filter(e => e.status === 'sent').length;
+    const countLogged = all.filter(e => e.status === 'logged').length;
+    const countFailed = all.filter(e => e.status === 'failed').length;
+
+    const elCountAll = document.getElementById('count-filter-all');
+    const elCountSent = document.getElementById('count-filter-sent');
+    const elCountLogged = document.getElementById('count-filter-logged');
+    const elCountFailed = document.getElementById('count-filter-failed');
+    if (elCountAll) elCountAll.textContent = countAll;
+    if (elCountSent) elCountSent.textContent = countSent;
+    if (elCountLogged) elCountLogged.textContent = countLogged;
+    if (elCountFailed) elCountFailed.textContent = countFailed;
+
+    const filterStatus = window._emailStatusFilter || 'all';
+    const searchQuery = window._emailSearchFilter || '';
+
+    const filtered = all.filter(e => {
+        if (filterStatus !== 'all' && (e.status || 'sent').toLowerCase() !== filterStatus.toLowerCase()) {
+            return false;
+        }
+        if (searchQuery) {
+            const recipient = (e.recipient_email || e.recipient || '').toLowerCase();
+            const name = (e.recipient_name || '').toLowerCase();
+            const subject = (e.subject || '').toLowerCase();
+            if (!recipient.includes(searchQuery) && !name.includes(searchQuery) && !subject.includes(searchQuery)) {
+                return false;
+            }
+        }
+        return true;
+    });
+
+    if (filtered.length === 0) {
+        tbody.innerHTML = '';
+        if (emptyState) {
+            emptyState.classList.remove('hidden');
+            emptyState.innerHTML = all.length === 0
+                ? '<div class="text-center py-10 text-slate-400 text-sm"><i data-lucide="mail-open" class="w-8 h-8 mx-auto mb-2 opacity-50"></i>No email dispatches recorded in the database yet.</div>'
+                : '<div class="text-center py-10 text-slate-400 text-sm">No email records match your search/filter.</div>';
+        }
+        if (typeof lucide !== 'undefined') lucide.createIcons();
+        return;
+    }
+
+    if (emptyState) emptyState.classList.add('hidden');
+
+    tbody.innerHTML = filtered.map(e => {
+        let statusBadge = '';
+        const st = (e.status || 'sent').toLowerCase();
+        if (st === 'sent') {
+            statusBadge = '<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200"><i data-lucide="check-circle" class="w-3 h-3"></i> Delivered</span>';
+        } else if (st === 'failed') {
+            statusBadge = '<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-100 text-rose-800 border border-rose-200"><i data-lucide="alert-circle" class="w-3 h-3"></i> Failed</span>';
+        } else {
+            statusBadge = '<span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200"><i data-lucide="clock" class="w-3 h-3"></i> Logged</span>';
+        }
+
+        const dateHtml = formatEmailTimestamp(e.created_at);
+        const recipientDisplay = e.recipient_name
+            ? `<div class="font-semibold text-slate-800 text-xs">${escapeHtml(e.recipient_name)}</div><div class="text-[11px] text-slate-400 font-mono">${escapeHtml(e.recipient_email || e.recipient)}</div>`
+            : `<div class="font-semibold text-slate-800 text-xs">${escapeHtml(e.recipient_email || e.recipient)}</div>`;
+
+        return `
+            <tr class="hover:bg-slate-50 transition border-b border-slate-100">
+                <td class="px-4 py-3">${recipientDisplay}</td>
+                <td class="px-4 py-3">
+                    <div class="font-medium text-slate-800 text-xs max-w-xs truncate" title="${escapeHtml(e.subject)}">${escapeHtml(e.subject)}</div>
+                </td>
+                <td class="px-4 py-3">${statusBadge}</td>
+                <td class="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">${dateHtml}</td>
+                <td class="px-4 py-3 text-right">
+                    <div class="flex items-center justify-end gap-1.5">
+                        <button type="button" onclick="viewEmailDetails('${escapeHtml(String(e.id))}')" class="px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition">View</button>
+                        <button type="button" onclick="deleteEmailLog('${escapeHtml(String(e.id))}')" class="p-1 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition" title="Delete log"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                    </div>
+                </td>
+            </tr>
+        `;
+    }).join('');
+
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+window.renderEmailsTable = renderEmailsTable;
+
+async function refreshManageEmails(silent = false) {
+    const refreshIcon = document.getElementById('manage-emails-refresh-icon');
+    const syncStatus = document.getElementById('manage-emails-sync-status');
+    if (!silent && refreshIcon) {
+        refreshIcon.classList.add('animate-spin');
+    }
+    if (syncStatus && !silent) {
+        syncStatus.textContent = 'Syncing...';
+    }
+
+    try {
+        const emails = await apiFetch('/api/emails');
+        if (Array.isArray(emails)) {
+            window._loadedEmails = emails;
+            renderEmailsTable();
+        }
+        if (syncStatus) {
+            const now = new Date();
+            syncStatus.textContent = `Live (${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })})`;
+        }
+    } catch (err) {
+        console.warn('Real-time email sync warning:', err);
+        if (syncStatus) syncStatus.textContent = 'Sync offline';
+    } finally {
+        if (refreshIcon) {
+            refreshIcon.classList.remove('animate-spin');
+        }
+    }
+}
+window.refreshManageEmails = refreshManageEmails;
+
 function openManageEmailsModal() {
+    if (window._emailPollInterval) {
+        clearInterval(window._emailPollInterval);
+        window._emailPollInterval = null;
+    }
+
+    window._emailStatusFilter = 'all';
+    window._emailSearchFilter = '';
+
     openModal({
-        title: 'Manage Emails',
+        title: 'Manage Automated Emails',
         body: `
-            <div id="email-management-container" class="p-4 bg-slate-50 border border-slate-200 rounded-xl">
-                <div class="animate-pulse flex space-x-4">
-                    <div class="flex-1 space-y-4 py-1">
-                        <div class="h-2 bg-slate-200 rounded"></div>
-                        <div class="space-y-3">
-                            <div class="h-2 bg-slate-200 rounded"></div>
-                            <div class="h-2 bg-slate-200 rounded"></div>
-                        </div>
+            <div id="email-management-container" class="space-y-4">
+                <!-- Header Toolbar: Return + Real-Time Sync Indicator + Refresh Button -->
+                <div class="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-2xl p-3">
+                    <button type="button" onclick="closeModal(); setTimeout(openAccountSettingsMenuModal, 150)" class="flex items-center gap-2 text-xs font-semibold text-slate-700 hover:text-slate-900 bg-white border border-slate-200 px-3 py-1.5 rounded-xl shadow-sm transition">
+                        <i data-lucide="arrow-left" class="w-4 h-4"></i> Settings
+                    </button>
+                    <div class="flex items-center gap-2">
+                        <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full shadow-sm">
+                            <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                            <span id="manage-emails-sync-status">Real-Time Active</span>
+                        </span>
+                        <button type="button" id="manage-emails-refresh-btn" onclick="refreshManageEmails(false)" class="flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-slate-950 bg-white hover:bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-xl shadow-sm transition" title="Force sync database now">
+                            <i id="manage-emails-refresh-icon" data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                            <span>Refresh</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Search and Filters -->
+                <div class="flex flex-col sm:flex-row gap-2">
+                    <div class="relative flex-1">
+                        <i data-lucide="search" class="w-4 h-4 absolute left-3 top-2.5 text-slate-400"></i>
+                        <input id="manage-emails-search" type="text" placeholder="Search recipient, professor, or subject..." oninput="filterEmailsList(this.value)" class="w-full text-xs pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-xl outline-none focus:border-[#7f0000] focus:ring-1 focus:ring-[#7f0000] transition" />
+                    </div>
+                    <div class="flex items-center gap-1.5 overflow-x-auto pb-1">
+                        <button type="button" data-email-filter-btn="all" onclick="setEmailStatusFilter('all')" class="px-3 py-1 rounded-lg text-xs font-bold bg-[#7f0000] text-white shadow-sm transition">
+                            All (<span id="count-filter-all">0</span>)
+                        </button>
+                        <button type="button" data-email-filter-btn="sent" onclick="setEmailStatusFilter('sent')" class="px-3 py-1 rounded-lg text-xs font-medium bg-white text-slate-600 hover:bg-slate-100 border border-slate-200 transition">
+                            Delivered (<span id="count-filter-sent">0</span>)
+                        </button>
+                        <button type="button" data-email-filter-btn="logged" onclick="setEmailStatusFilter('logged')" class="px-3 py-1 rounded-lg text-xs font-medium bg-white text-slate-600 hover:bg-slate-100 border border-slate-200 transition">
+                            Logged (<span id="count-filter-logged">0</span>)
+                        </button>
+                        <button type="button" data-email-filter-btn="failed" onclick="setEmailStatusFilter('failed')" class="px-3 py-1 rounded-lg text-xs font-medium bg-white text-slate-600 hover:bg-slate-100 border border-slate-200 transition">
+                            Failed (<span id="count-filter-failed">0</span>)
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Email List Table -->
+                <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+                    <div class="max-h-96 overflow-y-auto">
+                        <table class="w-full text-left text-sm text-slate-600">
+                            <thead class="bg-slate-50 border-b border-slate-200 text-[11px] uppercase font-bold text-slate-500 sticky top-0 tracking-wider">
+                                <tr>
+                                    <th class="px-4 py-3">Recipient</th>
+                                    <th class="px-4 py-3">Subject</th>
+                                    <th class="px-4 py-3">Status</th>
+                                    <th class="px-4 py-3">Timestamp</th>
+                                    <th class="px-4 py-3 text-right">Action</th>
+                                </tr>
+                            </thead>
+                            <tbody id="email-table-tbody" class="divide-y divide-slate-100">
+                                <tr>
+                                    <td colspan="5" class="py-8 text-center text-slate-400 text-xs">
+                                        <div class="animate-pulse flex justify-center items-center gap-2">
+                                            <div class="w-2 h-2 rounded-full bg-slate-300"></div>
+                                            <div class="w-2 h-2 rounded-full bg-slate-400"></div>
+                                            <div class="w-2 h-2 rounded-full bg-slate-300"></div>
+                                            <span>Loading real-time emails...</span>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                        <div id="email-table-empty" class="hidden"></div>
                     </div>
                 </div>
             </div>
@@ -7271,73 +7552,30 @@ function openManageEmailsModal() {
         cancelLabel: 'Close'
     });
 
-    apiFetch('/api/emails')
-        .then(emails => {
-            const container = document.getElementById('email-management-container');
-            if (!container) return;
-            window._loadedEmails = emails;
+    if (typeof lucide !== 'undefined') lucide.createIcons();
 
-            const returnBtn = `
-                <div class="flex justify-between items-center mb-4">
-                    <button type="button" onclick="closeModal(); setTimeout(openAccountSettingsMenuModal, 150)" class="flex items-center gap-2 text-sm text-slate-600 hover:text-slate-900 bg-white border border-slate-200 px-3 py-1.5 rounded-lg shadow-sm">
-                        <i data-lucide="arrow-left" class="w-4 h-4"></i> Return to Settings
-                    </button>
-                </div>
-                <p class="text-sm text-slate-600 mb-4">View and manage automated system emails.</p>
-            `;
+    // Render immediately if we already have emails in memory
+    if (window._loadedEmails && window._loadedEmails.length > 0) {
+        renderEmailsTable();
+    }
 
-            if (emails.length === 0) {
-                container.innerHTML = returnBtn + `<div class="text-center py-6 text-slate-400 text-sm">No emails found in the system.</div>`;
-                if (typeof lucide !== 'undefined') lucide.createIcons();
-                return;
-            }
+    // Immediately fetch latest from cloud backend
+    refreshManageEmails(false);
 
-            let html = returnBtn + `
-                <div class="bg-white border border-slate-200 rounded-lg overflow-hidden max-h-96 overflow-y-auto">
-                    <table class="w-full text-left text-sm text-slate-600">
-                        <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase font-semibold text-slate-500 sticky top-0">
-                            <tr>
-                                <th class="px-4 py-3">Recipient</th>
-                                <th class="px-4 py-3">Subject</th>
-                                <th class="px-4 py-3">Status</th>
-                                <th class="px-4 py-3">Date</th>
-                                <th class="px-4 py-3 text-right">Action</th>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y divide-slate-100">
-            `;
-
-            emails.forEach((e, idx) => {
-                let statusBadge = '';
-                if (e.status === 'sent') statusBadge = 'bg-green-100 text-green-700';
-                else if (e.status === 'failed') statusBadge = 'bg-red-100 text-red-700';
-                else statusBadge = 'bg-amber-100 text-amber-700';
-
-                html += `
-                    <tr class="hover:bg-slate-50">
-                        <td class="px-4 py-3 text-slate-900 font-medium">${escapeHtml(e.recipient_email || e.recipient)}</td>
-                        <td class="px-4 py-3">${escapeHtml(e.subject)}</td>
-                        <td class="px-4 py-3"><span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${statusBadge}">${escapeHtml(e.status)}</span></td>
-                        <td class="px-4 py-3 text-xs text-slate-400">${e.created_at ? new Date(e.created_at).toLocaleDateString() : 'N/A'}</td>
-                        <td class="px-4 py-3 text-right">
-                            <button type="button" onclick="viewEmailDetails(${idx})" class="text-xs text-blue-600 hover:text-blue-800 font-semibold underline">View</button>
-                        </td>
-                    </tr>
-                `;
-            });
-
-            html += `</tbody></table></div>`;
-            container.innerHTML = html;
-            if (typeof lucide !== 'undefined') lucide.createIcons();
-        })
-        .catch(err => {
-            const container = document.getElementById('email-management-container');
-            if (container) container.innerHTML = `<p class="text-red-600 text-sm">Failed to load emails: ${err.message}</p>`;
-        });
+    // Setup real-time polling interval (every 3.5s while modal is active)
+    window._emailPollInterval = setInterval(() => {
+        if (document.getElementById('email-table-tbody')) {
+            refreshManageEmails(true);
+        } else {
+            clearInterval(window._emailPollInterval);
+            window._emailPollInterval = null;
+        }
+    }, 3500);
 }
+window.openManageEmailsModal = openManageEmailsModal;
 
-function viewEmailDetails(emailIndex) {
-    const email = window._loadedEmails?.[emailIndex];
+function viewEmailDetails(emailId) {
+    const email = (window._loadedEmails || []).find(e => String(e.id) === String(emailId));
     if (!email) return;
 
     openModal({
@@ -7355,19 +7593,32 @@ function viewEmailDetails(emailIndex) {
                         <i data-lucide="arrow-left" class="w-4 h-4"></i>
                         <span>Return to Email List</span>
                     </button>
-                    <span class="text-xs text-slate-400">Email ID: #${email.id || emailIndex + 1}</span>
+                    <span class="text-xs text-slate-400 font-mono">Record ID: #${email.id}</span>
                 </div>
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs bg-slate-50 p-3 rounded-2xl border border-slate-200">
-                    <div><span class="text-slate-500 font-semibold uppercase text-[10px] block">Recipient</span> <span class="font-bold text-slate-800">${escapeHtml(email.recipient_email || email.recipient)}</span> ${email.recipient_name ? `<span class="text-slate-500">(${escapeHtml(email.recipient_name)})</span>` : ''}</div>
-                    <div><span class="text-slate-500 font-semibold uppercase text-[10px] block">Delivery Status</span> <span class="inline-block px-2 py-0.5 rounded-full text-[11px] font-bold capitalize ${email.status === 'sent' ? 'bg-green-100 text-green-700' : email.status === 'failed' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'}">${escapeHtml(email.status || 'sent')}</span></div>
-                    <div><span class="text-slate-500 font-semibold uppercase text-[10px] block">Dispatched By</span> <span class="text-slate-700 font-medium">${escapeHtml(email.sent_by || 'Academic Head')}</span></div>
-                    <div><span class="text-slate-500 font-semibold uppercase text-[10px] block">Timestamp</span> <span class="text-slate-700 font-medium">${email.created_at ? new Date(email.created_at).toLocaleString() : 'N/A'}</span></div>
+                    <div>
+                        <span class="text-slate-500 font-semibold uppercase text-[10px] block">Recipient</span>
+                        <span class="font-bold text-slate-800">${escapeHtml(email.recipient_email || email.recipient)}</span>
+                        ${email.recipient_name ? `<span class="text-slate-500">(${escapeHtml(email.recipient_name)})</span>` : ''}
+                    </div>
+                    <div>
+                        <span class="text-slate-500 font-semibold uppercase text-[10px] block">Delivery Status</span>
+                        <span class="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold capitalize ${email.status === 'sent' ? 'bg-emerald-100 text-emerald-800' : email.status === 'failed' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'}">${escapeHtml(email.status || 'sent')}</span>
+                    </div>
+                    <div>
+                        <span class="text-slate-500 font-semibold uppercase text-[10px] block">Dispatched By</span>
+                        <span class="text-slate-700 font-medium">${escapeHtml(email.sent_by || 'Academic Head')}</span>
+                    </div>
+                    <div>
+                        <span class="text-slate-500 font-semibold uppercase text-[10px] block">Timestamp</span>
+                        <span class="text-slate-700 font-medium">${email.created_at ? new Date(email.created_at).toLocaleString() : 'N/A'}</span>
+                    </div>
                 </div>
 
                 <div>
                     <label class="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Message Content</label>
-                    <div class="border border-slate-200 rounded-2xl p-4 bg-white max-h-80 overflow-y-auto shadow-inner">
+                    <div class="border border-slate-200 rounded-2xl p-4 bg-white max-h-80 overflow-y-auto shadow-inner text-xs">
                         ${email.body || '<p class="text-slate-400 italic">No content body recorded.</p>'}
                     </div>
                 </div>
@@ -7376,6 +7627,7 @@ function viewEmailDetails(emailIndex) {
     });
     if (typeof lucide !== 'undefined') lucide.createIcons();
 }
+window.viewEmailDetails = viewEmailDetails;
 
 function openEmailWorkloadModal() {
     const profName = document.getElementById('view-faculty-select')?.value;
@@ -7528,7 +7780,7 @@ Polytechnic University of the Philippines - Parañaque City Campus`;
 
         // Always log dispatch into Manage Emails database
         try {
-            await apiFetch('/api/emails', {
+            const emailRes = await apiFetch('/api/emails', {
                 method: 'POST',
                 body: JSON.stringify({
                     recipient: recipientEmail,
@@ -7539,8 +7791,32 @@ Polytechnic University of the Philippines - Parañaque City Campus`;
                     status: 'sent'
                 })
             });
+            if (typeof recordEmailDispatched === 'function') {
+                recordEmailDispatched(emailRes?.email || {
+                    id: emailRes?.id || Date.now(),
+                    recipient: recipientEmail,
+                    recipient_email: recipientEmail,
+                    recipient_name: profName,
+                    subject: subject,
+                    body: htmlBody,
+                    status: 'sent',
+                    created_at: new Date().toISOString()
+                });
+            }
         } catch (e) {
             console.warn('Logging dispatch to backend returned:', e);
+            if (typeof recordEmailDispatched === 'function') {
+                recordEmailDispatched({
+                    id: Date.now(),
+                    recipient: recipientEmail,
+                    recipient_email: recipientEmail,
+                    recipient_name: profName,
+                    subject: subject,
+                    body: htmlBody,
+                    status: 'sent',
+                    created_at: new Date().toISOString()
+                });
+            }
         }
 
         if (service === 'outlook') {
@@ -7819,6 +8095,18 @@ Polytechnic University of the Philippines - Parañaque City Campus`;
                         attachments: attachments
                     })
                 });
+                if (typeof recordEmailDispatched === 'function') {
+                    recordEmailDispatched(res?.email || {
+                        id: res?.id || Date.now(),
+                        recipient: recipientEmail,
+                        recipient_email: recipientEmail,
+                        recipient_name: profName,
+                        subject: subject,
+                        body: bodyHtml,
+                        status: res?.delivery?.delivered ? 'sent' : 'logged',
+                        created_at: new Date().toISOString()
+                    });
+                }
                 closeModal();
                 if (res?.delivery?.delivered) {
                     const via = res?.delivery?.provider ? ` via ${res.delivery.provider.toUpperCase()}` : '';
@@ -8327,7 +8615,7 @@ function openEmailAllFacultyWorkloadsModal() {
             const htmlBody = generateFacultyHtml(item, notes);
 
             try {
-                await apiFetch('/api/emails', {
+                const batchRes = await apiFetch('/api/emails', {
                     method: 'POST',
                     body: JSON.stringify({
                         recipient: item.email,
@@ -8338,6 +8626,19 @@ function openEmailAllFacultyWorkloadsModal() {
                         status: 'sent'
                     })
                 });
+
+                if (typeof recordEmailDispatched === 'function') {
+                    recordEmailDispatched(batchRes?.email || {
+                        id: batchRes?.id || Date.now(),
+                        recipient: item.email,
+                        recipient_email: item.email,
+                        recipient_name: item.name,
+                        subject: personalizedSubject,
+                        body: htmlBody,
+                        status: 'sent',
+                        created_at: new Date().toISOString()
+                    });
+                }
 
                 sentSuccessCount++;
                 if (statusCell) {
@@ -8518,7 +8819,7 @@ Polytechnic University of the Philippines - Parañaque City Campus`;
 
         // Always log dispatch into Manage Emails database
         try {
-            await apiFetch('/api/emails', {
+            const emailRes = await apiFetch('/api/emails', {
                 method: 'POST',
                 body: JSON.stringify({
                     recipient: recipientEmail,
@@ -8529,8 +8830,32 @@ Polytechnic University of the Philippines - Parañaque City Campus`;
                     status: 'sent'
                 })
             });
+            if (typeof recordEmailDispatched === 'function') {
+                recordEmailDispatched(emailRes?.email || {
+                    id: emailRes?.id || Date.now(),
+                    recipient: recipientEmail,
+                    recipient_email: recipientEmail,
+                    recipient_name: presName || `Class President (${sec})`,
+                    subject: subject,
+                    body: htmlBody,
+                    status: 'sent',
+                    created_at: new Date().toISOString()
+                });
+            }
         } catch (e) {
             console.warn('Logging section timetable dispatch to backend returned:', e);
+            if (typeof recordEmailDispatched === 'function') {
+                recordEmailDispatched({
+                    id: Date.now(),
+                    recipient: recipientEmail,
+                    recipient_email: recipientEmail,
+                    recipient_name: presName || `Class President (${sec})`,
+                    subject: subject,
+                    body: htmlBody,
+                    status: 'sent',
+                    created_at: new Date().toISOString()
+                });
+            }
         }
 
         if (service === 'outlook') {
@@ -8742,6 +9067,18 @@ Polytechnic University of the Philippines - Parañaque City Campus`;
                         attachments: attachments
                     })
                 });
+                if (typeof recordEmailDispatched === 'function') {
+                    recordEmailDispatched(res?.email || {
+                        id: res?.id || Date.now(),
+                        recipient: recipientEmail,
+                        recipient_email: recipientEmail,
+                        recipient_name: presName || `Class President (${sec})`,
+                        subject: subject,
+                        body: bodyHtml,
+                        status: res?.delivery?.delivered ? 'sent' : 'logged',
+                        created_at: new Date().toISOString()
+                    });
+                }
                 closeModal();
                 if (res?.delivery?.delivered) {
                     const via = res?.delivery?.provider ? ` via ${res.delivery.provider.toUpperCase()}` : '';

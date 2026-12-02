@@ -195,8 +195,8 @@
 
     <!-- Standard JS files -->
     <script src="../JS/tempDatabase.js"></script>
-    <script src="../JS/app.common.js"></script>
-    <script src="../JS/app.modal.js"></script>
+    <script src="../JS/app.common.js?v=20261202-sync"></script>
+    <script src="../JS/app.modal.js?v=20261202-sync"></script>
     
     <!-- Local Page Controller Module -->
     <script>
@@ -211,6 +211,15 @@
             }
         });
 
+        async function parseApiJson(res) {
+            const rawText = await res.text();
+            try {
+                return JSON.parse(rawText);
+            } catch (_) {
+                throw new Error(`Server returned HTTP ${res.status} (${rawText ? rawText.slice(0, 120) : 'empty response'})`);
+            }
+        }
+
         // Load files list from express api
         async function loadFilesList() {
             const tbody = document.getElementById('files-list-table-body');
@@ -219,8 +228,8 @@
 
             try {
                 const res = await fetch('/api/system-files');
-                const data = await res.json();
-                if (data.success) {
+                const data = await parseApiJson(res);
+                if (res.ok && data.success) {
                     badge.textContent = `${data.files.length} Files`;
                     if (data.files.length === 0) {
                         tbody.innerHTML = `
@@ -235,22 +244,27 @@
                         tbody.innerHTML = data.files.map(file => {
                             const date = new Date(file.mtime).toLocaleString();
                             const sizeKb = (file.size / 1024).toFixed(1) + ' KB';
+                            const safeName = typeof escapeHtml === 'function' ? escapeHtml(file.name) : file.name;
                             return `
                                 <tr class="hover:bg-slate-50/50">
                                     <td class="py-4 px-6 font-semibold text-slate-700 flex items-center gap-2">
                                         <i data-lucide="file-spreadsheet" class="w-4 h-4 text-emerald-600 flex-shrink-0"></i>
-                                        <span>${file.name}</span>
+                                        <span>${safeName}</span>
                                     </td>
                                     <td class="py-4 px-6 text-right font-medium text-slate-600">${sizeKb}</td>
                                     <td class="py-4 px-6 text-slate-500 text-xs">${date}</td>
                                     <td class="py-4 px-6 text-center">
-                                        <button onclick="deleteFile('${file.name}')" class="text-red-500 hover:text-red-700 hover:bg-red-50 p-1.5 rounded-lg transition-all" title="Delete File">
+                                        <button type="button" data-delete-file="${safeName}" class="text-red-500 hover:text-red-700 hover:bg-red-50 p-1.5 rounded-lg transition-all" title="Delete File">
                                             <i data-lucide="trash-2" class="w-4 h-4"></i>
                                         </button>
                                     </td>
                                 </tr>
                             `;
                         }).join('');
+
+                        tbody.querySelectorAll('[data-delete-file]').forEach(btn => {
+                            btn.addEventListener('click', () => deleteFile(btn.getAttribute('data-delete-file')));
+                        });
                     }
                     lucide.createIcons();
                 } else {
@@ -262,7 +276,7 @@
                     <tr>
                         <td colspan="4" class="py-12 text-center text-red-500">
                             <i data-lucide="alert-circle" class="w-8 h-8 mx-auto mb-2 text-red-400"></i>
-                            Failed to load files from server. Make sure the API server is running on port 5000.
+                            Failed to load files from server. Please check backend connectivity and try again.
                         </td>
                     </tr>
                 `;
@@ -279,7 +293,9 @@
             zone.onclick = () => input.click();
             input.onchange = (e) => {
                 if (e.target.files.length > 0) {
-                    uploadFile(e.target.files[0]);
+                    const selected = e.target.files[0];
+                    input.value = '';
+                    uploadFile(selected);
                 }
             };
 
@@ -317,8 +333,8 @@
                     method: 'POST',
                     body: formData
                 });
-                const data = await res.json();
-                if (data.success) {
+                const data = await parseApiJson(res);
+                if (res.ok && data.success) {
                     showBanner(`File "${file.name}" uploaded! Syncing data into database...`, 'info');
                     await loadFilesList();
                     // Automatically trigger database scan so the uploaded file's data is imported immediately
@@ -328,7 +344,7 @@
                 }
             } catch (err) {
                 console.error(err);
-                showBanner('Upload connection error', 'error');
+                showBanner(`Upload connection error: ${err.message || 'Could not reach server'}`, 'error');
             }
         }
 
@@ -348,16 +364,16 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ filename })
                 });
-                const data = await res.json();
-                if (data.success) {
+                const data = await parseApiJson(res);
+                if (res.ok && data.success) {
                     showBanner(`File "${filename}" deleted successfully`, 'success');
-                    loadFilesList();
+                    await loadFilesList();
                 } else {
                     showBanner(data.error || 'Deletion failed', 'error');
                 }
             } catch (err) {
                 console.error(err);
-                showBanner('Delete connection error', 'error');
+                showBanner(`Delete connection error: ${err.message || 'Could not reach server'}`, 'error');
             }
         }
 
@@ -382,13 +398,22 @@
 
             try {
                 const res = await fetch('/api/scan-system-files', {
-                    method: 'POST'
+                    method: 'POST',
+                    headers: typeof getAuthHeaders === 'function' ? getAuthHeaders() : { 'Content-Type': 'application/json' }
                 });
-                const data = await res.json();
-                if (data.success) {
+                const data = await parseApiJson(res);
+                if (res.ok && data.success) {
                     const timeStr = new Date().toLocaleString();
                     localStorage.setItem('last_database_sync', timeStr);
                     document.getElementById('last-sync-time').textContent = timeStr;
+
+                    // Refresh live client-side state & cache from updated database
+                    try {
+                        if (typeof loadSavedState === 'function') await loadSavedState();
+                        if (typeof persistState === 'function') await persistState();
+                    } catch (syncStateErr) {
+                        console.warn('Post-scan state refresh warning:', syncStateErr);
+                    }
                     
                     showBanner(`Sync complete! Loaded: ${data.summary.faculty} Instructors, ${data.summary.rooms} Rooms, ${data.summary.subjects} Curriculum Subjects across ${data.summary.sections} Sections. Loads remain preserved for the loading process.`, 'success');
                 } else {
@@ -396,7 +421,7 @@
                 }
             } catch (err) {
                 console.error(err);
-                showBanner('Scan connection error', 'error');
+                showBanner(`Scan connection error: ${err.message || 'Unable to reach backend server'}`, 'error');
             } finally {
                 if (overlay && panel) {
                     panel.classList.remove('scale-100', 'opacity-100');
