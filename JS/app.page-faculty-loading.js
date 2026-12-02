@@ -287,7 +287,7 @@ function renderTimetableGrid() {
     // Render Time slots and Day cells
     rowsTimes.forEach((startStr) => {
         gridHtml += `
-            <div class="grid grid-cols-8 border-b border-slate-100 h-10 select-none relative z-10">
+            <div class="grid grid-cols-[80px_repeat(7,minmax(0,1fr))] border-b border-slate-100 h-10 select-none relative z-0">
                 <div class="p-2 border-r border-slate-200 bg-slate-50 text-[10px] font-bold text-slate-500 text-center w-[80px] flex items-center justify-center sticky left-0 z-20">${startStr}</div>
                 ${Days.map(day => {
                     const isPreferred = selectedProfessor && selectedProfessor.preferredTimes && isPreferredCalendarSlot(day, startStr, selectedProfessor.preferredTimes);
@@ -327,10 +327,10 @@ function renderTimetableGrid() {
             const startOffsetSlot = (target.start - 420) / 30;
             const durationSlots = (target.end - target.start) / 30;
             
-            const top = startOffsetSlot * SLOT_HEIGHT;
-            const height = durationSlots * SLOT_HEIGHT;
-            const left = `calc(80px + ${dayIndex * 100 / 7}%)`;
-            const width = `calc(100% / 7 - 4px)`;
+            const top = startOffsetSlot * SLOT_HEIGHT + 2;
+            const height = Math.max(durationSlots * SLOT_HEIGHT - 4, 24);
+            const left = `calc(80px + (100% - 80px) * ${dayIndex} / 7 + 2px)`;
+            const width = `calc((100% - 80px) / 7 - 4px)`;
             
             const isBridging = typeof getSubjectBridgingStatus === 'function'
                 ? getSubjectBridgingStatus(load.program || State.activeProgram, load.sub)
@@ -357,8 +357,8 @@ function renderTimetableGrid() {
             
             gridHtml += `
                 <div onclick="editSelectedLoad('${load.id}', event)" 
-                     class="absolute rounded-xl p-2 border text-left shadow-sm transition-all hover:shadow-md cursor-pointer overflow-hidden z-30 flex flex-col justify-between ${bgClass}"
-                     style="top: ${top}px; height: ${height}px; left: ${left}; width: ${width}; margin-left: 2px; margin-top: 1px;">
+                     class="absolute rounded-xl p-2 border text-left shadow-sm transition-all hover:shadow-md cursor-pointer overflow-hidden z-10 flex flex-col justify-between ${bgClass}"
+                     style="top: ${top}px; height: ${height}px; left: ${left}; width: ${width};">
                     <div>
                         <div class="text-[10px] font-bold leading-tight text-slate-900">${bridgingBadge}${escapeHtml(cleanSub)}</div>
                         <div class="text-[9px] font-semibold text-slate-700 leading-tight mt-0.5">${escapeHtml(loadType)}</div>

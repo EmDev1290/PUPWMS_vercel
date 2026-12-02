@@ -6308,7 +6308,6 @@ function renderRoomSchedulePreview() {
                 const compHours = Number(load.units) || 0;
                 const compType = load.component_type || 'Lec';
                 const bldgRoom = formatBuildingRoom(load);
-                const loadType = load.loadType || 'Regular Load';
 
                 const palette = getProgramPalette(load.program);
                 const cellBg = isBridging ? 'bg-orange-50/70 text-slate-900' : (palette ? palette.row : 'bg-amber-100 text-amber-900');
@@ -6318,7 +6317,6 @@ function renderRoomSchedulePreview() {
                     <div class="font-black text-[11px] leading-tight mb-0.5 text-slate-900">${bridgingBadge}${escapeHtml(cleanSub)}</div>
                     <div class="text-[10px] font-semibold text-slate-800 leading-tight">${escapeHtml(load.prof || 'TBA')}</div>
                     <div class="my-0.5">${typeBadge}</div>
-                    <div class="text-[9px] font-semibold text-slate-700 leading-tight">${escapeHtml(loadType)}</div>
                     <div class="text-[9px] text-slate-600 leading-tight">${escapeHtml(load.sec || '')}</div>
                     <div class="text-[9px] text-slate-600 leading-tight"><span class="font-bold text-slate-800">${compHours} hours</span> - <span class="rounded bg-white/80 border border-slate-200 px-1 font-semibold text-[8px] text-slate-700">${escapeHtml(compType)}</span></div>
                     <div class="text-[9px] text-slate-600 font-medium leading-tight">${escapeHtml(bldgRoom)}</div>
@@ -6631,7 +6629,6 @@ function renderTimetable() {
                 const compHours = Number(load.units) || 0;
                 const compType = load.component_type || 'Lec';
                 const bldgRoom = formatBuildingRoom(load);
-                const loadType = load.loadType || 'Regular Load';
 
                 const cellBg = isBridging ? 'bg-orange-50 text-slate-900 border-orange-200' : 'bg-blue-50 text-slate-900 border-blue-200';
 
@@ -6639,7 +6636,6 @@ function renderTimetable() {
                     <div class="font-black text-[11px] leading-tight mb-0.5 text-slate-900">${bridgingBadge}${escapeHtml(cleanSub)}</div>
                     <div class="text-[10px] font-semibold text-slate-800 leading-tight">${escapeHtml(load.prof || 'TBA')}</div>
                     <div class="my-0.5">${typeBadge}</div>
-                    <div class="text-[9px] font-semibold text-slate-700 leading-tight">${escapeHtml(loadType)}</div>
                     <div class="text-[9px] text-slate-600 leading-tight">${escapeHtml(load.sec || '')}</div>
                     <div class="text-[9px] text-slate-600 leading-tight"><span class="font-bold text-slate-800">${compHours} hours</span> - <span class="rounded bg-white/80 border border-slate-200 px-1 font-semibold text-[8px] text-slate-700">${escapeHtml(compType)}</span></div>
                     <div class="text-[9px] text-slate-600 font-medium leading-tight">${escapeHtml(bldgRoom)}</div>
@@ -6782,7 +6778,6 @@ function formatScheduleCell(load, type) {
         lines.push(subjectTitle);
         lines.push(`Professor: ${load.prof || 'TBA'}`);
         lines.push(`Type: ${isBridging ? 'Bridging' : 'Regular'}`);
-        lines.push(`Load Type: ${loadType}`);
         lines.push(`Section: ${load.sec || 'N/A'}`);
         lines.push(`Hours: ${hoursText}`);
         lines.push(bldgRoom);

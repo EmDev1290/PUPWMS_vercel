@@ -285,10 +285,6 @@
                 text: `Type: ${isBridging ? 'Bridging' : 'Regular'}`,
                 font: { bold: true, color: { argb: isBridging ? 'FF9A3412' : 'FF64748B' } }
             });
-            lines.push({
-                text: `Load Type: ${loadType}`,
-                font: { bold: true, color: { argb: loadTypeColor(loadType) } }
-            });
             lines.push({ text: `Section: ${load.sec || 'N/A'}` });
             lines.push({
                 prefix: `Hours: ${compHours} hours - `,
