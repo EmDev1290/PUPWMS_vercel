@@ -1058,6 +1058,10 @@ async function attemptLogin() {
     const pass = document.getElementById('login-pass')?.value.trim();
     const errMsg = document.getElementById('login-error');
 
+    if (user) {
+        try { sessionStorage.setItem('lastAttemptedLoginUser', user); } catch (_) { }
+    }
+
     const lockInfo = getLoginLockInfo();
     if (lockInfo.lockoutUntil && lockInfo.lockoutUntil > Date.now()) {
         renderLoginLockState();
@@ -1109,6 +1113,13 @@ async function attemptLogin() {
 }
 
 function openForgotPasswordModal() {
+    let prefilledUsername = document.getElementById('login-user')?.value.trim() || '';
+    if (!prefilledUsername) {
+        try {
+            prefilledUsername = sessionStorage.getItem('lastAttemptedLoginUser') || '';
+        } catch (_) { }
+    }
+
     openModal({
         title: 'Forgot Password',
         submitLabel: 'Reset Password',
@@ -1118,15 +1129,11 @@ function openForgotPasswordModal() {
                 <div id="forgot-password-success" class="hidden rounded-2xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700"></div>
                 <div>
                     <label class="block text-sm font-semibold text-slate-700 mb-2">Username</label>
-                    <input id="forgot-password-username" type="text" autocomplete="username" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]" placeholder="Enter your username" />
+                    <input id="forgot-password-username" type="text" autocomplete="username" value="${escapeHtml(prefilledUsername)}" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]" placeholder="Enter your username" />
                 </div>
                 <div>
                     <label class="block text-sm font-semibold text-slate-700 mb-2">ID Number</label>
-                    <input id="forgot-password-id" type="text" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]" placeholder="Enter your ID Number" />
-                </div>
-                <div>
-                    <label class="block text-sm font-semibold text-slate-700 mb-2">Full Name</label>
-                    <input id="forgot-password-fullname" type="text" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]" placeholder="Enter your Full Name" />
+                    <input id="forgot-password-id" type="text" autocomplete="off" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]" placeholder="Enter your ID Number" />
                 </div>
                 <div>
                     <label class="block text-sm font-semibold text-slate-700 mb-2">New Password</label>
@@ -1136,13 +1143,12 @@ function openForgotPasswordModal() {
                     <label class="block text-sm font-semibold text-slate-700 mb-2">Confirm New Password</label>
                     <input id="forgot-password-confirm" type="password" autocomplete="new-password" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]" placeholder="Repeat your new password" />
                 </div>
-                <p class="text-xs text-slate-500">For account security, use this only for your own account. Contact an Academic Head if you do not know your credentials.</p>
+                <p class="text-xs text-slate-500">For account security, use this only for your own account. Contact an Academic Head if you do not know your ID Number.</p>
             </div>
         `,
         onSubmit: async () => {
             const username = document.getElementById('forgot-password-username')?.value.trim();
             const idNumber = document.getElementById('forgot-password-id')?.value.trim();
-            const fullName = document.getElementById('forgot-password-fullname')?.value.trim();
             const newPassword = document.getElementById('forgot-password-new')?.value;
             const confirmation = document.getElementById('forgot-password-confirm')?.value;
             const error = document.getElementById('forgot-password-error');
@@ -1150,9 +1156,9 @@ function openForgotPasswordModal() {
 
             if (error) error.classList.add('hidden');
             if (success) success.classList.add('hidden');
-            if (!username || !idNumber || !fullName || !newPassword || !confirmation) {
+            if (!username || !idNumber || !newPassword || !confirmation) {
                 if (error) {
-                    error.textContent = 'Username, ID Number, Full Name, and new password fields are all required.';
+                    error.textContent = 'Username, ID Number, and new password fields are all required.';
                     error.classList.remove('hidden');
                 }
                 return;
@@ -1179,7 +1185,7 @@ function openForgotPasswordModal() {
                 const response = await fetch('/api/forgot-password', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ username, idNumber, fullName, newPassword })
+                    body: JSON.stringify({ username, idNumber, newPassword })
                 });
                 const data = await response.json();
                 if (!response.ok) throw new Error(data.error || 'Unable to reset password.');
@@ -1198,6 +1204,14 @@ function openForgotPasswordModal() {
             }
         }
     });
+
+    // Focus ID Number immediately if Username was auto-filled
+    setTimeout(() => {
+        const targetField = prefilledUsername
+            ? document.getElementById('forgot-password-id')
+            : document.getElementById('forgot-password-username');
+        if (targetField) targetField.focus();
+    }, 50);
 }
 
 window.openForgotPasswordModal = openForgotPasswordModal;
@@ -7691,7 +7705,7 @@ async function toggleForgotPasswordSetting(key, checked) {
         });
         const label = key === 'forgot_password_enabled'
             ? (checked ? 'Forgot Password self-service enabled on Login page.' : 'Forgot Password self-service disabled on Login page.')
-            : (checked ? 'Forgot Password requests now require Academic Head approval.' : 'Forgot Password now resets immediately after ID & Name verification.');
+            : (checked ? 'Forgot Password requests now require Academic Head approval.' : 'Forgot Password now resets immediately after ID Number verification.');
         showBanner(label, 'success');
     } catch (err) {
         showBanner(err.message || 'Failed to save Forgot Password policy.', 'error');

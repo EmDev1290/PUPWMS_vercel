@@ -120,13 +120,12 @@ async function getSystemSettingsMap() {
 
 exports.forgotPassword = async (req, res) => {
     try {
-        const { username, idNumber, fullName, newPassword } = req.body;
+        const { username, idNumber, newPassword } = req.body;
         const cleanUsername = String(username || '').trim();
         const cleanIdNumber = String(idNumber || '').trim();
-        const cleanFullName = String(fullName || '').trim();
 
-        if (!cleanUsername || !cleanIdNumber || !cleanFullName || !newPassword) {
-            return res.status(400).json({ error: 'Username, ID Number, Full Name, and new password are required' });
+        if (!cleanUsername || !cleanIdNumber || !newPassword) {
+            return res.status(400).json({ error: 'Username, ID Number, and new password are required' });
         }
 
         // Check forgot password policy settings
@@ -152,15 +151,12 @@ exports.forgotPassword = async (req, res) => {
             return res.status(404).json({ error: 'User not found' });
         }
 
-        // Verify ID Number and Full Name (display_name)
+        // Verify ID Number
         const storedId = String(user.id_number || '').trim();
-        const storedName = String(user.display_name || '').trim();
+        const storedName = String(user.display_name || cleanUsername).trim();
 
         if (!storedId || storedId.toLowerCase() !== cleanIdNumber.toLowerCase()) {
             return res.status(400).json({ error: 'The provided ID Number does not match our records.' });
-        }
-        if (!storedName || storedName.toLowerCase() !== cleanFullName.toLowerCase()) {
-            return res.status(400).json({ error: 'The provided Full Name does not match our records.' });
         }
 
         const newPasswordHash = bcrypt.hashSync(newPassword, 10);
