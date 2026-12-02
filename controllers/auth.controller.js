@@ -60,12 +60,86 @@ exports.login = async (req, res) => {
     }
 };
 
+async function findUserByUsername(username) {
+    let user = null;
+    let firestoreDocId = username;
+
+    if (knex.isMySqlAvailable() !== false) {
+        try {
+            user = await knex('users').where({ username }).first();
+        } catch (dbErr) {
+            knex.setMySqlUnavailable();
+            console.warn('Knex user query failed, falling back to Firestore:', dbErr.message);
+        }
+    }
+
+    if (!user) {
+        try {
+            const { db } = require('../config/firestore');
+            const directDoc = await db.collection('users').doc(username).get();
+            if (directDoc.exists) {
+                user = directDoc.data();
+                firestoreDocId = directDoc.id;
+            } else {
+                const querySnap = await db.collection('users').where('username', '==', username).limit(1).get();
+                if (!querySnap.empty) {
+                    user = querySnap.docs[0].data();
+                    firestoreDocId = querySnap.docs[0].id;
+                }
+            }
+        } catch (fsErr) {
+            console.warn('Firestore user lookup warning:', fsErr.message);
+        }
+    }
+
+    return { user, firestoreDocId };
+}
+
+async function getSystemSettingsMap() {
+    let settings = {};
+    if (knex.isMySqlAvailable() !== false) {
+        try {
+            const hasTable = await knex.schema.hasTable('settings');
+            if (hasTable) {
+                const rows = await knex('settings').select('*');
+                rows.forEach(row => { settings[row.key] = row.value; });
+            }
+        } catch (err) {
+            knex.setMySqlUnavailable();
+        }
+    }
+    if (Object.keys(settings).length === 0) {
+        try {
+            const { db } = require('../config/firestore');
+            const doc = await db.collection('settings').doc('general').get();
+            if (doc.exists) settings = doc.data() || {};
+        } catch (fsErr) { }
+    }
+    return settings;
+}
+
 exports.forgotPassword = async (req, res) => {
     try {
         const { username, idNumber, fullName, newPassword } = req.body;
+        const cleanUsername = String(username || '').trim();
+        const cleanIdNumber = String(idNumber || '').trim();
+        const cleanFullName = String(fullName || '').trim();
 
-        if (!username || !idNumber || !fullName || !newPassword) {
+        if (!cleanUsername || !cleanIdNumber || !cleanFullName || !newPassword) {
             return res.status(400).json({ error: 'Username, ID Number, Full Name, and new password are required' });
+        }
+
+        // Check forgot password policy settings
+        const settings = await getSystemSettingsMap();
+        const isEnabled = settings.forgot_password_enabled === undefined
+            ? true
+            : String(settings.forgot_password_enabled) !== 'false';
+        const requireApproval = String(settings.forgot_password_require_approval) === 'true';
+
+        if (!isEnabled) {
+            return res.status(403).json({
+                error: 'Forgot Password self-service is currently disabled by the Academic Head. Please contact the Academic Head to reset your password.'
+            });
         }
 
         // Updated password policy: at least 8 characters
@@ -73,21 +147,93 @@ exports.forgotPassword = async (req, res) => {
             return res.status(400).json({ error: 'Password must be at least 8 characters long.' });
         }
 
-        const user = await knex('users').where({ username }).first();
+        const { user, firestoreDocId } = await findUserByUsername(cleanUsername);
         if (!user) {
             return res.status(404).json({ error: 'User not found' });
         }
 
         // Verify ID Number and Full Name (display_name)
-        if (user.id_number !== idNumber) {
+        const storedId = String(user.id_number || '').trim();
+        const storedName = String(user.display_name || '').trim();
+
+        if (!storedId || storedId.toLowerCase() !== cleanIdNumber.toLowerCase()) {
             return res.status(400).json({ error: 'The provided ID Number does not match our records.' });
         }
-        if (user.display_name.toLowerCase() !== fullName.toLowerCase()) {
+        if (!storedName || storedName.toLowerCase() !== cleanFullName.toLowerCase()) {
             return res.status(400).json({ error: 'The provided Full Name does not match our records.' });
         }
 
-        await knex('users').where({ username }).update({ password_hash: bcrypt.hashSync(newPassword, 10) });
-        res.json({ success: true, message: 'Password has been reset successfully.' });
+        const newPasswordHash = bcrypt.hashSync(newPassword, 10);
+        const requestId = `fp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const nowIso = new Date().toISOString();
+
+        if (requireApproval) {
+            // Queue password reset request for Academic Head approval
+            const requestRecord = {
+                id: requestId,
+                username: user.username || cleanUsername,
+                display_name: storedName,
+                id_number: storedId,
+                role: user.role || 'Academic Aide',
+                status: 'pending',
+                requested_password_hash: newPasswordHash,
+                created_at: nowIso,
+                reviewed_by: '',
+                reviewed_at: ''
+            };
+
+            try {
+                const { db } = require('../config/firestore');
+                await db.collection('password_reset_requests').doc(requestId).set(requestRecord);
+            } catch (fsErr) {
+                console.warn('Firestore save password_reset_request warning:', fsErr.message);
+            }
+
+            if (knex.isMySqlAvailable() !== false) {
+                try {
+                    const hasTable = await knex.schema.hasTable('password_reset_requests');
+                    if (hasTable) {
+                        await knex('password_reset_requests').insert(requestRecord);
+                    }
+                } catch (dbErr) {
+                    knex.setMySqlUnavailable();
+                }
+            }
+
+            return res.json({
+                success: true,
+                pendingApproval: true,
+                message: 'Password reset request submitted! Please wait for the Academic Head to approve it in Manage Forgot Password.'
+            });
+        }
+
+        // Instant self-service reset (MySQL + Firestore)
+        if (knex.isMySqlAvailable() !== false) {
+            try {
+                await knex('users').where({ username: user.username || cleanUsername }).update({ password_hash: newPasswordHash });
+            } catch (dbErr) {
+                knex.setMySqlUnavailable();
+            }
+        }
+        try {
+            const { db } = require('../config/firestore');
+            await db.collection('users').doc(firestoreDocId).set({ password_hash: newPasswordHash }, { merge: true });
+            await db.collection('password_reset_requests').doc(requestId).set({
+                id: requestId,
+                username: user.username || cleanUsername,
+                display_name: storedName,
+                id_number: storedId,
+                role: user.role || 'Academic Aide',
+                status: 'completed',
+                created_at: nowIso,
+                reviewed_by: 'Self-Service Verified',
+                reviewed_at: nowIso
+            });
+        } catch (fsErr) {
+            console.warn('Firestore forgotPassword update warning:', fsErr.message);
+        }
+
+        res.json({ success: true, pendingApproval: false, message: 'Password has been reset successfully.' });
     } catch (err) {
         console.error('Forgot password error:', err);
         res.status(500).json({ error: 'Internal server error' });
@@ -100,7 +246,7 @@ exports.changeCredentials = async (req, res) => {
         if (!currentUsername || !currentPassword || !newUsername) {
             return res.status(400).json({ error: 'Missing required parameters' });
         }
-        const user = await knex('users').where({ username: currentUsername }).first();
+        const { user, firestoreDocId } = await findUserByUsername(currentUsername);
         if (!user) {
             return res.status(400).json({ error: 'User not found' });
         }
@@ -109,9 +255,10 @@ exports.changeCredentials = async (req, res) => {
             return res.status(400).json({ error: 'Incorrect current password' });
         }
 
+        const cleanNewUsername = newUsername.trim();
         const updateData = {
-            username: newUsername,
-            display_name: newUsername
+            username: cleanNewUsername,
+            display_name: cleanNewUsername
         };
 
         if (newPassword && newPassword.trim() !== '') {
@@ -121,10 +268,28 @@ exports.changeCredentials = async (req, res) => {
             updateData.password_hash = bcrypt.hashSync(newPassword, 10);
         }
 
-        await knex('users').where({ username: currentUsername }).update(updateData);
+        if (knex.isMySqlAvailable() !== false) {
+            try {
+                await knex('users').where({ username: currentUsername }).update(updateData);
+            } catch (dbErr) {
+                knex.setMySqlUnavailable();
+            }
+        }
+        try {
+            const { db } = require('../config/firestore');
+            if (cleanNewUsername !== firestoreDocId) {
+                await db.collection('users').doc(cleanNewUsername).set({ ...user, ...updateData }, { merge: true });
+                await db.collection('users').doc(firestoreDocId).delete();
+            } else {
+                await db.collection('users').doc(firestoreDocId).set(updateData, { merge: true });
+            }
+        } catch (fsErr) {
+            console.warn('Firestore changeCredentials warning:', fsErr.message);
+        }
+
         res.json({
             success: true,
-            username: newUsername,
+            username: cleanNewUsername,
             displayName: updateData.display_name
         });
     } catch (err) {

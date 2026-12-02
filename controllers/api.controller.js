@@ -1616,3 +1616,339 @@ exports.updateMyCredentials = async (req, res) => {
     }
 };
 
+// 10. Manage Forgot Password API (Academic Head)
+exports.getForgotPasswordRequests = async (req, res) => {
+    try {
+        let requests = [];
+        let users = [];
+        let settings = {};
+
+        // Load users
+        if (knex.isMySqlAvailable() !== false) {
+            try {
+                users = await knex('users').select('username', 'role', 'display_name', 'id_number');
+            } catch (err) {
+                knex.setMySqlUnavailable();
+            }
+        }
+        if (users.length === 0) {
+            try {
+                const { db } = require('../config/firestore');
+                const snap = await db.collection('users').get();
+                users = snap.docs.map(d => {
+                    const data = d.data();
+                    return {
+                        username: data.username || d.id,
+                        role: data.role || 'Academic Aide',
+                        display_name: data.display_name || '',
+                        id_number: data.id_number || ''
+                    };
+                });
+            } catch (fsErr) { }
+        }
+
+        // Load settings
+        if (knex.isMySqlAvailable() !== false) {
+            try {
+                const hasTable = await knex.schema.hasTable('settings');
+                if (hasTable) {
+                    const rows = await knex('settings').select('*');
+                    rows.forEach(row => { settings[row.key] = row.value; });
+                }
+            } catch (err) {
+                knex.setMySqlUnavailable();
+            }
+        }
+        if (Object.keys(settings).length === 0) {
+            try {
+                const { db } = require('../config/firestore');
+                const doc = await db.collection('settings').doc('general').get();
+                if (doc.exists) settings = doc.data() || {};
+            } catch (fsErr) { }
+        }
+
+        // Load password reset requests / logs
+        if (knex.isMySqlAvailable() !== false) {
+            try {
+                const hasTable = await knex.schema.hasTable('password_reset_requests');
+                if (hasTable) {
+                    requests = await knex('password_reset_requests').select('*');
+                }
+            } catch (err) {
+                knex.setMySqlUnavailable();
+            }
+        }
+        if (requests.length === 0) {
+            try {
+                const { db } = require('../config/firestore');
+                const snap = await db.collection('password_reset_requests').get();
+                requests = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+            } catch (fsErr) { }
+        }
+
+        // Sort newest first & strip password hashes
+        requests.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+        const sanitizedRequests = requests.map(r => {
+            const { requested_password_hash, ...safe } = r;
+            return {
+                ...safe,
+                status: safe.status || 'pending'
+            };
+        });
+
+        res.json({
+            requests: sanitizedRequests,
+            users,
+            settings: {
+                forgot_password_enabled: settings.forgot_password_enabled === undefined
+                    ? true
+                    : String(settings.forgot_password_enabled) !== 'false',
+                forgot_password_require_approval: String(settings.forgot_password_require_approval) === 'true'
+            }
+        });
+    } catch (err) {
+        console.error('Error loading forgot password management data:', err);
+        res.status(500).json({ error: err.message });
+    }
+};
+
+exports.approveForgotPasswordRequest = async (req, res) => {
+    try {
+        const { id } = req.params;
+        if (!id) return res.status(400).json({ error: 'Request ID is required' });
+
+        let record = null;
+        try {
+            const { db } = require('../config/firestore');
+            const doc = await db.collection('password_reset_requests').doc(String(id)).get();
+            if (doc.exists) record = { id: doc.id, ...doc.data() };
+        } catch (fsErr) { }
+
+        if (!record && knex.isMySqlAvailable() !== false) {
+            try {
+                const hasTable = await knex.schema.hasTable('password_reset_requests');
+                if (hasTable) {
+                    record = await knex('password_reset_requests').where({ id }).first();
+                }
+            } catch (err) {
+                knex.setMySqlUnavailable();
+            }
+        }
+
+        if (!record) {
+            return res.status(404).json({ error: 'Password reset request not found.' });
+        }
+        if (record.status !== 'pending') {
+            return res.status(400).json({ error: `Request is already ${record.status}.` });
+        }
+        if (!record.requested_password_hash) {
+            return res.status(400).json({ error: 'No pending password hash found on this request.' });
+        }
+
+        const targetUsername = record.username;
+        const reviewer = req.user?.displayName || req.user?.username || 'Academic Head';
+        const nowIso = new Date().toISOString();
+
+        // Apply new password hash to user in MySQL + Firestore
+        if (knex.isMySqlAvailable() !== false) {
+            try {
+                await knex('users').where({ username: targetUsername }).update({ password_hash: record.requested_password_hash });
+                const hasTable = await knex.schema.hasTable('password_reset_requests');
+                if (hasTable) {
+                    await knex('password_reset_requests').where({ id }).update({
+                        status: 'approved',
+                        requested_password_hash: '',
+                        reviewed_by: reviewer,
+                        reviewed_at: nowIso
+                    });
+                }
+            } catch (err) {
+                knex.setMySqlUnavailable();
+            }
+        }
+
+        try {
+            const { db } = require('../config/firestore');
+            const userDocRef = db.collection('users').doc(targetUsername);
+            const directDoc = await userDocRef.get();
+            if (directDoc.exists) {
+                await userDocRef.set({ password_hash: record.requested_password_hash }, { merge: true });
+            } else {
+                const q = await db.collection('users').where('username', '==', targetUsername).limit(1).get();
+                if (!q.empty) {
+                    await q.docs[0].ref.set({ password_hash: record.requested_password_hash }, { merge: true });
+                }
+            }
+            await db.collection('password_reset_requests').doc(String(id)).set({
+                status: 'approved',
+                requested_password_hash: '',
+                reviewed_by: reviewer,
+                reviewed_at: nowIso
+            }, { merge: true });
+        } catch (fsErr) {
+            console.warn('Firestore approveForgotPasswordRequest warning:', fsErr.message);
+        }
+
+        res.json({ success: true, message: `Password reset approved for ${targetUsername}.` });
+    } catch (err) {
+        console.error('Approve forgot password request error:', err);
+        res.status(500).json({ error: err.message });
+    }
+};
+
+exports.rejectForgotPasswordRequest = async (req, res) => {
+    try {
+        const { id } = req.params;
+        if (!id) return res.status(400).json({ error: 'Request ID is required' });
+
+        const reviewer = req.user?.displayName || req.user?.username || 'Academic Head';
+        const nowIso = new Date().toISOString();
+
+        if (knex.isMySqlAvailable() !== false) {
+            try {
+                const hasTable = await knex.schema.hasTable('password_reset_requests');
+                if (hasTable) {
+                    await knex('password_reset_requests').where({ id }).update({
+                        status: 'rejected',
+                        requested_password_hash: '',
+                        reviewed_by: reviewer,
+                        reviewed_at: nowIso
+                    });
+                }
+            } catch (err) {
+                knex.setMySqlUnavailable();
+            }
+        }
+
+        try {
+            const { db } = require('../config/firestore');
+            await db.collection('password_reset_requests').doc(String(id)).set({
+                status: 'rejected',
+                requested_password_hash: '',
+                reviewed_by: reviewer,
+                reviewed_at: nowIso
+            }, { merge: true });
+        } catch (fsErr) {
+            console.warn('Firestore rejectForgotPasswordRequest warning:', fsErr.message);
+        }
+
+        res.json({ success: true, message: 'Password reset request rejected.' });
+    } catch (err) {
+        console.error('Reject forgot password request error:', err);
+        res.status(500).json({ error: err.message });
+    }
+};
+
+exports.deleteForgotPasswordRequest = async (req, res) => {
+    try {
+        const { id } = req.params;
+        if (!id) return res.status(400).json({ error: 'Request ID is required' });
+
+        if (knex.isMySqlAvailable() !== false) {
+            try {
+                const hasTable = await knex.schema.hasTable('password_reset_requests');
+                if (hasTable) {
+                    await knex('password_reset_requests').where({ id }).del();
+                }
+            } catch (err) {
+                knex.setMySqlUnavailable();
+            }
+        }
+        try {
+            const { db } = require('../config/firestore');
+            await db.collection('password_reset_requests').doc(String(id)).delete();
+        } catch (fsErr) { }
+
+        res.json({ success: true });
+    } catch (err) {
+        console.error('Delete forgot password request error:', err);
+        res.status(500).json({ error: err.message });
+    }
+};
+
+exports.adminResetUserPassword = async (req, res) => {
+    try {
+        const { username, newPassword, id_number, display_name } = req.body;
+        const cleanUsername = String(username || '').trim();
+        if (!cleanUsername) {
+            return res.status(400).json({ error: 'Username is required.' });
+        }
+
+        const updateData = {};
+        let didResetPassword = false;
+        if (newPassword && String(newPassword).trim() !== '') {
+            if (String(newPassword).length < 8) {
+                return res.status(400).json({ error: 'New password must be at least 8 characters long.' });
+            }
+            const bcrypt = require('bcryptjs');
+            updateData.password_hash = bcrypt.hashSync(String(newPassword), 10);
+            didResetPassword = true;
+        }
+        if (id_number !== undefined) updateData.id_number = String(id_number).trim();
+        if (display_name !== undefined && String(display_name).trim() !== '') {
+            updateData.display_name = String(display_name).trim();
+        }
+
+        if (Object.keys(updateData).length === 0) {
+            return res.status(400).json({ error: 'No recovery or password updates provided.' });
+        }
+
+        if (knex.isMySqlAvailable() !== false) {
+            try {
+                await knex('users').where({ username: cleanUsername }).update(updateData);
+            } catch (err) {
+                knex.setMySqlUnavailable();
+            }
+        }
+
+        const reviewer = req.user?.displayName || req.user?.username || 'Academic Head';
+        const nowIso = new Date().toISOString();
+
+        try {
+            const { db } = require('../config/firestore');
+            const directRef = db.collection('users').doc(cleanUsername);
+            const directDoc = await directRef.get();
+            let userData = {};
+            if (directDoc.exists) {
+                userData = directDoc.data() || {};
+                await directRef.set(updateData, { merge: true });
+            } else {
+                const q = await db.collection('users').where('username', '==', cleanUsername).limit(1).get();
+                if (!q.empty) {
+                    userData = q.docs[0].data() || {};
+                    await q.docs[0].ref.set(updateData, { merge: true });
+                } else {
+                    await directRef.set({ username: cleanUsername, ...updateData }, { merge: true });
+                }
+            }
+
+            if (didResetPassword) {
+                const logId = `fp-admin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+                await db.collection('password_reset_requests').doc(logId).set({
+                    id: logId,
+                    username: cleanUsername,
+                    display_name: updateData.display_name || userData.display_name || cleanUsername,
+                    id_number: updateData.id_number !== undefined ? updateData.id_number : (userData.id_number || ''),
+                    role: userData.role || 'Academic Aide',
+                    status: 'admin_reset',
+                    created_at: nowIso,
+                    reviewed_by: reviewer,
+                    reviewed_at: nowIso
+                });
+            }
+        } catch (fsErr) {
+            console.warn('Firestore adminResetUserPassword warning:', fsErr.message);
+        }
+
+        res.json({
+            success: true,
+            message: didResetPassword
+                ? `Password and recovery details updated for ${cleanUsername}.`
+                : `Recovery details updated for ${cleanUsername}.`
+        });
+    } catch (err) {
+        console.error('Admin reset password error:', err);
+        res.status(500).json({ error: err.message });
+    }
+};
+

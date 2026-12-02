@@ -1184,7 +1184,11 @@ function openForgotPasswordModal() {
                 const data = await response.json();
                 if (!response.ok) throw new Error(data.error || 'Unable to reset password.');
                 closeModal();
-                showBanner('Password reset successfully. You can now log in with your new password.', 'success');
+                if (data.pendingApproval) {
+                    showBanner(data.message || 'Password reset request submitted! Please wait for Academic Head approval.', 'info', 6000);
+                } else {
+                    showBanner(data.message || 'Password reset successfully. You can now log in with your new password.', 'success');
+                }
             } catch (err) {
                 if (error) {
                     error.textContent = err.message || 'Unable to reset password.';
@@ -3424,6 +3428,10 @@ function closeModal() {
     if (window._emailPollInterval) {
         clearInterval(window._emailPollInterval);
         window._emailPollInterval = null;
+    }
+    if (window._forgotPasswordPollInterval) {
+        clearInterval(window._forgotPasswordPollInterval);
+        window._forgotPasswordPollInterval = null;
     }
     const root = document.getElementById('global-modal-root');
     if (!root) return;
@@ -6936,6 +6944,12 @@ function openAccountSettingsMenuModal() {
             <button onclick="closeModal(); setTimeout(openManageEmailsModal, 150)" class="w-full text-left px-4 py-3 rounded-xl bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-sm font-medium text-slate-700 flex items-center gap-3 transition-all">
                 <i data-lucide="mail" class="w-4 h-4 text-slate-400"></i> Manage Emails
             </button>
+            <button onclick="closeModal(); setTimeout(openManageForgotPasswordModal, 150)" class="w-full text-left px-4 py-3 rounded-xl bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-sm font-medium text-slate-700 flex items-center justify-between gap-3 transition-all">
+                <span class="flex items-center gap-3">
+                    <i data-lucide="shield-alert" class="w-4 h-4 text-slate-400"></i> Manage Forgot Password
+                </span>
+                <span id="settings-forgot-pw-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200"></span>
+            </button>
             ` : ''}
         </div>
     `;
@@ -6944,6 +6958,19 @@ function openAccountSettingsMenuModal() {
         body: html,
         submitLabel: null
     });
+
+    if (isHead) {
+        apiFetch('/api/forgot-password-requests')
+            .then(data => {
+                const badge = document.getElementById('settings-forgot-pw-badge');
+                const pendingCount = (data?.requests || []).filter(r => r.status === 'pending').length;
+                if (badge && pendingCount > 0) {
+                    badge.textContent = `${pendingCount} Pending`;
+                    badge.classList.remove('hidden');
+                }
+            })
+            .catch(() => {});
+    }
 }
 
 function openChangeCredentialsModal() {
@@ -7628,6 +7655,452 @@ function viewEmailDetails(emailId) {
     if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 window.viewEmailDetails = viewEmailDetails;
+
+// ==========================================
+// MANAGE FORGOT PASSWORD (ACADEMIC HEAD)
+// ==========================================
+window._forgotPasswordState = {
+    tab: 'requests',
+    requests: [],
+    users: [],
+    settings: {
+        forgot_password_enabled: true,
+        forgot_password_require_approval: false
+    }
+};
+window._forgotPasswordPollInterval = null;
+
+function setManageForgotPasswordTab(tab) {
+    window._forgotPasswordState.tab = tab === 'accounts' ? 'accounts' : 'requests';
+    document.querySelectorAll('[data-fp-tab-btn]').forEach(btn => {
+        const active = btn.dataset.fpTabBtn === window._forgotPasswordState.tab;
+        btn.className = active
+            ? 'px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#7f0000] text-white shadow-sm transition flex items-center gap-1.5'
+            : 'px-3.5 py-1.5 rounded-xl text-xs font-medium bg-white text-slate-600 hover:bg-slate-100 border border-slate-200 transition flex items-center gap-1.5';
+    });
+    renderManageForgotPasswordContent();
+}
+window.setManageForgotPasswordTab = setManageForgotPasswordTab;
+
+async function toggleForgotPasswordSetting(key, checked) {
+    window._forgotPasswordState.settings[key] = Boolean(checked);
+    try {
+        await apiFetch('/api/settings', {
+            method: 'PATCH',
+            body: JSON.stringify({ [key]: String(Boolean(checked)) })
+        });
+        const label = key === 'forgot_password_enabled'
+            ? (checked ? 'Forgot Password self-service enabled on Login page.' : 'Forgot Password self-service disabled on Login page.')
+            : (checked ? 'Forgot Password requests now require Academic Head approval.' : 'Forgot Password now resets immediately after ID & Name verification.');
+        showBanner(label, 'success');
+    } catch (err) {
+        showBanner(err.message || 'Failed to save Forgot Password policy.', 'error');
+        refreshManageForgotPassword(false);
+    }
+}
+window.toggleForgotPasswordSetting = toggleForgotPasswordSetting;
+
+async function approveForgotPasswordReq(requestId) {
+    if (!confirm('Approve this password reset request? The user will immediately be able to log in with their new password.')) return;
+    try {
+        const res = await apiFetch(`/api/forgot-password-requests/${encodeURIComponent(requestId)}/approve`, {
+            method: 'POST'
+        });
+        showBanner(res?.message || 'Password reset request approved.', 'success');
+        await refreshManageForgotPassword(false);
+    } catch (err) {
+        showBanner(err.message || 'Failed to approve password reset request.', 'error');
+    }
+}
+window.approveForgotPasswordReq = approveForgotPasswordReq;
+
+async function rejectForgotPasswordReq(requestId) {
+    if (!confirm('Reject this password reset request? The user password will remain unchanged.')) return;
+    try {
+        const res = await apiFetch(`/api/forgot-password-requests/${encodeURIComponent(requestId)}/reject`, {
+            method: 'POST'
+        });
+        showBanner(res?.message || 'Password reset request rejected.', 'info');
+        await refreshManageForgotPassword(false);
+    } catch (err) {
+        showBanner(err.message || 'Failed to reject password reset request.', 'error');
+    }
+}
+window.rejectForgotPasswordReq = rejectForgotPasswordReq;
+
+async function deleteForgotPasswordReq(requestId) {
+    if (!confirm('Remove this password reset log entry?')) return;
+    window._forgotPasswordState.requests = (window._forgotPasswordState.requests || []).filter(r => String(r.id) !== String(requestId));
+    renderManageForgotPasswordContent();
+    try {
+        await apiFetch(`/api/forgot-password-requests/${encodeURIComponent(requestId)}`, {
+            method: 'DELETE'
+        });
+        showBanner('Password reset log removed.', 'info');
+    } catch (err) {
+        console.warn('Delete forgot password log warning:', err);
+    }
+}
+window.deleteForgotPasswordReq = deleteForgotPasswordReq;
+
+function openForgotPasswordUserRecoveryModal(username) {
+    const user = (window._forgotPasswordState.users || []).find(u => u.username === username);
+    if (!user) return;
+
+    openModal({
+        title: `Account Recovery & Reset: ${user.username}`,
+        submitLabel: 'Save Recovery Changes',
+        cancelLabel: 'Back',
+        body: `
+            <div class="space-y-4">
+                <div class="mb-2">
+                    <button type="button" onclick="closeModal(); setTimeout(openManageForgotPasswordModal, 150)" class="flex items-center gap-2 text-xs font-semibold text-slate-600 hover:text-slate-900 bg-white border border-slate-200 px-3 py-1.5 rounded-xl shadow-sm">
+                        <i data-lucide="arrow-left" class="w-4 h-4"></i> Return to Manage Forgot Password
+                    </button>
+                </div>
+                <div id="fp-admin-reset-error" class="hidden rounded-2xl border border-red-200 bg-red-50 p-3 text-xs text-red-700"></div>
+                <div class="p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs text-slate-600">
+                    Update the verification details used by <strong>Forgot Password</strong> on the login screen, or directly assign a new password for <strong>${escapeHtml(user.username)}</strong>.
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-500 uppercase mb-1.5">Username</label>
+                    <input type="text" value="${escapeHtml(user.username)}" disabled class="w-full rounded-2xl border border-slate-200 bg-slate-100 px-3.5 py-2.5 text-sm text-slate-500" />
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-500 uppercase mb-1.5">Full Name (Used for Forgot Password Verification)</label>
+                    <input id="fp-admin-display-name" type="text" value="${escapeHtml(user.display_name || '')}" placeholder="e.g. Juan Dela Cruz" class="w-full rounded-2xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-[#7f0000] focus:ring-1 focus:ring-[#7f0000] outline-none" />
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-500 uppercase mb-1.5">Recovery ID Number (Used for Forgot Password Verification)</label>
+                    <input id="fp-admin-id-number" type="text" value="${escapeHtml(user.id_number || '')}" placeholder="e.g. 2025-0001" class="w-full rounded-2xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-[#7f0000] focus:ring-1 focus:ring-[#7f0000] outline-none" />
+                </div>
+                <div class="border-t border-slate-200 pt-3">
+                    <label class="block text-xs font-semibold text-slate-500 uppercase mb-1.5">Direct Password Reset (Optional — min. 8 characters)</label>
+                    <input id="fp-admin-new-password" type="password" autocomplete="new-password" placeholder="Leave blank to keep current password" class="w-full rounded-2xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-[#7f0000] focus:ring-1 focus:ring-[#7f0000] outline-none" />
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-500 uppercase mb-1.5">Confirm New Password</label>
+                    <input id="fp-admin-confirm-password" type="password" autocomplete="new-password" placeholder="Repeat new password" class="w-full rounded-2xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-[#7f0000] focus:ring-1 focus:ring-[#7f0000] outline-none" />
+                </div>
+            </div>
+        `,
+        onSubmit: async () => {
+            const display_name = document.getElementById('fp-admin-display-name')?.value.trim() || '';
+            const id_number = document.getElementById('fp-admin-id-number')?.value.trim() || '';
+            const newPassword = document.getElementById('fp-admin-new-password')?.value || '';
+            const confirmPassword = document.getElementById('fp-admin-confirm-password')?.value || '';
+            const errDiv = document.getElementById('fp-admin-reset-error');
+            if (errDiv) errDiv.classList.add('hidden');
+
+            if (newPassword) {
+                if (newPassword.length < 8) {
+                    if (errDiv) {
+                        errDiv.textContent = 'New password must be at least 8 characters long.';
+                        errDiv.classList.remove('hidden');
+                    }
+                    return;
+                }
+                if (newPassword !== confirmPassword) {
+                    if (errDiv) {
+                        errDiv.textContent = 'Password confirmation does not match.';
+                        errDiv.classList.remove('hidden');
+                    }
+                    return;
+                }
+            }
+
+            try {
+                const payload = { username: user.username, display_name, id_number };
+                if (newPassword) payload.newPassword = newPassword;
+
+                const res = await apiFetch('/api/forgot-password-reset-user', {
+                    method: 'POST',
+                    body: JSON.stringify(payload)
+                });
+                showBanner(res?.message || `Updated recovery settings for ${user.username}.`, 'success');
+                closeModal();
+                setTimeout(() => {
+                    window._forgotPasswordState.tab = 'accounts';
+                    openManageForgotPasswordModal();
+                }, 150);
+            } catch (err) {
+                if (errDiv) {
+                    errDiv.textContent = err.message || 'Failed to update account recovery details.';
+                    errDiv.classList.remove('hidden');
+                }
+            }
+        }
+    });
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+window.openForgotPasswordUserRecoveryModal = openForgotPasswordUserRecoveryModal;
+
+function renderManageForgotPasswordContent() {
+    const contentEl = document.getElementById('manage-fp-content');
+    const pendingBadge = document.getElementById('manage-fp-pending-count');
+    const enabledToggle = document.getElementById('fp-toggle-enabled');
+    const approvalToggle = document.getElementById('fp-toggle-approval');
+
+    const { tab, requests, users, settings } = window._forgotPasswordState;
+
+    if (enabledToggle) enabledToggle.checked = Boolean(settings.forgot_password_enabled);
+    if (approvalToggle) approvalToggle.checked = Boolean(settings.forgot_password_require_approval);
+
+    const pendingCount = (requests || []).filter(r => r.status === 'pending').length;
+    if (pendingBadge) {
+        pendingBadge.textContent = String(pendingCount);
+        pendingBadge.classList.toggle('hidden', pendingCount === 0);
+    }
+
+    if (!contentEl) return;
+
+    if (tab === 'accounts') {
+        if (!users || users.length === 0) {
+            contentEl.innerHTML = '<div class="text-center py-8 text-slate-400 text-xs">No user accounts found.</div>';
+            return;
+        }
+        contentEl.innerHTML = `
+            <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+                <div class="max-h-80 overflow-y-auto">
+                    <table class="w-full text-left text-xs text-slate-600">
+                        <thead class="bg-slate-50 border-b border-slate-200 text-[11px] uppercase font-bold text-slate-500 sticky top-0">
+                            <tr>
+                                <th class="px-4 py-3">Account</th>
+                                <th class="px-4 py-3">Full Name</th>
+                                <th class="px-4 py-3">Recovery ID No.</th>
+                                <th class="px-4 py-3 text-right">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100">
+                            ${users.map(u => `
+                                <tr class="hover:bg-slate-50 transition">
+                                    <td class="px-4 py-3">
+                                        <div class="font-bold text-slate-800">${escapeHtml(u.username)}</div>
+                                        <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold mt-0.5 ${u.role === 'Academic Head' ? 'bg-purple-100 text-purple-700' : 'bg-blue-100 text-blue-700'}">${escapeHtml(u.role || 'Academic Aide')}</span>
+                                    </td>
+                                    <td class="px-4 py-3 font-medium text-slate-700">${escapeHtml(u.display_name || '—')}</td>
+                                    <td class="px-4 py-3">
+                                        ${u.id_number
+                                            ? `<span class="font-mono text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200">${escapeHtml(u.id_number)}</span>`
+                                            : '<span class="text-amber-600 italic">Not set</span>'}
+                                    </td>
+                                    <td class="px-4 py-3 text-right">
+                                        <button type="button" data-fp-manage-user="${escapeHtml(u.username)}" class="px-2.5 py-1.5 rounded-lg bg-[#7f0000] hover:bg-[#660000] text-white text-[11px] font-semibold transition">
+                                            Recovery / Reset
+                                        </button>
+                                    </td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        `;
+        contentEl.querySelectorAll('[data-fp-manage-user]').forEach(btn => {
+            btn.addEventListener('click', () => openForgotPasswordUserRecoveryModal(btn.getAttribute('data-fp-manage-user')));
+        });
+    } else {
+        if (!requests || requests.length === 0) {
+            contentEl.innerHTML = `
+                <div class="bg-white border border-slate-200 rounded-2xl p-8 text-center text-slate-400 text-xs">
+                    <i data-lucide="shield-check" class="w-8 h-8 mx-auto mb-2 opacity-50"></i>
+                    <p class="font-semibold text-slate-500">No password reset requests or logs yet.</p>
+                    <p class="mt-1">Forgot Password requests and resets will appear here in real time.</p>
+                </div>
+            `;
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+            return;
+        }
+
+        contentEl.innerHTML = `
+            <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+                <div class="max-h-80 overflow-y-auto">
+                    <table class="w-full text-left text-xs text-slate-600">
+                        <thead class="bg-slate-50 border-b border-slate-200 text-[11px] uppercase font-bold text-slate-500 sticky top-0">
+                            <tr>
+                                <th class="px-4 py-3">User</th>
+                                <th class="px-4 py-3">ID Number</th>
+                                <th class="px-4 py-3">Status</th>
+                                <th class="px-4 py-3">Date / Time</th>
+                                <th class="px-4 py-3 text-right">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100">
+                            ${requests.map(r => {
+                                let badge = '';
+                                if (r.status === 'pending') {
+                                    badge = '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">Pending</span>';
+                                } else if (r.status === 'approved' || r.status === 'completed') {
+                                    badge = `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">${r.status === 'approved' ? 'Approved' : 'Reset'}</span>`;
+                                } else if (r.status === 'admin_reset') {
+                                    badge = '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800 border border-blue-200">Admin Reset</span>';
+                                } else {
+                                    badge = '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-200">Rejected</span>';
+                                }
+
+                                const actionsHtml = r.status === 'pending'
+                                    ? `
+                                        <div class="flex items-center justify-end gap-1.5">
+                                            <button type="button" data-fp-approve="${escapeHtml(String(r.id))}" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition">Approve</button>
+                                            <button type="button" data-fp-reject="${escapeHtml(String(r.id))}" class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold transition">Reject</button>
+                                        </div>
+                                    `
+                                    : `
+                                        <button type="button" data-fp-delete="${escapeHtml(String(r.id))}" class="p-1 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition" title="Remove log">
+                                            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                                        </button>
+                                    `;
+
+                                return `
+                                    <tr class="hover:bg-slate-50 transition">
+                                        <td class="px-4 py-3">
+                                            <div class="font-bold text-slate-800">${escapeHtml(r.username || '')}</div>
+                                            <div class="text-[11px] text-slate-400">${escapeHtml(r.display_name || '')}</div>
+                                        </td>
+                                        <td class="px-4 py-3 font-mono text-slate-600">${escapeHtml(r.id_number || '—')}</td>
+                                        <td class="px-4 py-3">
+                                            ${badge}
+                                            ${r.reviewed_by ? `<div class="text-[10px] text-slate-400 mt-0.5">by ${escapeHtml(r.reviewed_by)}</div>` : ''}
+                                        </td>
+                                        <td class="px-4 py-3 text-slate-500 whitespace-nowrap">${formatEmailTimestamp(r.created_at)}</td>
+                                        <td class="px-4 py-3 text-right">${actionsHtml}</td>
+                                    </tr>
+                                `;
+                            }).join('')}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        `;
+
+        contentEl.querySelectorAll('[data-fp-approve]').forEach(btn => {
+            btn.addEventListener('click', () => approveForgotPasswordReq(btn.getAttribute('data-fp-approve')));
+        });
+        contentEl.querySelectorAll('[data-fp-reject]').forEach(btn => {
+            btn.addEventListener('click', () => rejectForgotPasswordReq(btn.getAttribute('data-fp-reject')));
+        });
+        contentEl.querySelectorAll('[data-fp-delete]').forEach(btn => {
+            btn.addEventListener('click', () => deleteForgotPasswordReq(btn.getAttribute('data-fp-delete')));
+        });
+    }
+
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+async function refreshManageForgotPassword(silent = false) {
+    const refreshIcon = document.getElementById('manage-fp-refresh-icon');
+    const syncStatus = document.getElementById('manage-fp-sync-status');
+    if (!silent && refreshIcon) refreshIcon.classList.add('animate-spin');
+    if (!silent && syncStatus) syncStatus.textContent = 'Syncing...';
+
+    try {
+        const data = await apiFetch('/api/forgot-password-requests');
+        if (data) {
+            window._forgotPasswordState.requests = Array.isArray(data.requests) ? data.requests : [];
+            window._forgotPasswordState.users = Array.isArray(data.users) ? data.users : [];
+            if (data.settings) {
+                window._forgotPasswordState.settings = {
+                    forgot_password_enabled: data.settings.forgot_password_enabled !== false,
+                    forgot_password_require_approval: Boolean(data.settings.forgot_password_require_approval)
+                };
+            }
+            renderManageForgotPasswordContent();
+        }
+        if (syncStatus) {
+            const now = new Date();
+            syncStatus.textContent = `Live (${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })})`;
+        }
+    } catch (err) {
+        console.warn('Manage Forgot Password sync warning:', err);
+        if (syncStatus) syncStatus.textContent = 'Sync offline';
+    } finally {
+        if (refreshIcon) refreshIcon.classList.remove('animate-spin');
+    }
+}
+window.refreshManageForgotPassword = refreshManageForgotPassword;
+
+function openManageForgotPasswordModal() {
+    if (window._forgotPasswordPollInterval) {
+        clearInterval(window._forgotPasswordPollInterval);
+        window._forgotPasswordPollInterval = null;
+    }
+
+    const activeTab = window._forgotPasswordState.tab || 'requests';
+
+    openModal({
+        title: 'Manage Forgot Password',
+        body: `
+            <div id="manage-forgot-password-container" class="space-y-4">
+                <!-- Header Toolbar -->
+                <div class="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-2xl p-3">
+                    <button type="button" onclick="closeModal(); setTimeout(openAccountSettingsMenuModal, 150)" class="flex items-center gap-2 text-xs font-semibold text-slate-700 hover:text-slate-900 bg-white border border-slate-200 px-3 py-1.5 rounded-xl shadow-sm transition">
+                        <i data-lucide="arrow-left" class="w-4 h-4"></i> Return to Settings
+                    </button>
+                    <div class="flex items-center gap-2">
+                        <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full shadow-sm">
+                            <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                            <span id="manage-fp-sync-status">Real-Time Active</span>
+                        </span>
+                        <button type="button" onclick="refreshManageForgotPassword(false)" class="flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-slate-950 bg-white hover:bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-xl shadow-sm transition">
+                            <i id="manage-fp-refresh-icon" data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                            <span>Refresh</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Policy Controls -->
+                <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2.5">
+                    <p class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Forgot Password Policy</p>
+                    <label class="flex items-center justify-between gap-3 cursor-pointer bg-white px-3 py-2.5 rounded-xl border border-slate-200">
+                        <div>
+                            <p class="text-xs font-semibold text-slate-800">Allow Forgot Password on Login Page</p>
+                            <p class="text-[11px] text-slate-500">When disabled, users must contact the Academic Head to reset passwords.</p>
+                        </div>
+                        <input id="fp-toggle-enabled" type="checkbox" checked onchange="toggleForgotPasswordSetting('forgot_password_enabled', this.checked)" class="w-4 h-4 accent-[#7f0000] rounded cursor-pointer" />
+                    </label>
+                    <label class="flex items-center justify-between gap-3 cursor-pointer bg-white px-3 py-2.5 rounded-xl border border-slate-200">
+                        <div>
+                            <p class="text-xs font-semibold text-slate-800">Require Academic Head Approval</p>
+                            <p class="text-[11px] text-slate-500">Queue Forgot Password requests below for your approval before applying new passwords.</p>
+                        </div>
+                        <input id="fp-toggle-approval" type="checkbox" onchange="toggleForgotPasswordSetting('forgot_password_require_approval', this.checked)" class="w-4 h-4 accent-[#7f0000] rounded cursor-pointer" />
+                    </label>
+                </div>
+
+                <!-- Tabs -->
+                <div class="flex items-center gap-2">
+                    <button type="button" data-fp-tab-btn="requests" onclick="setManageForgotPasswordTab('requests')" class="${activeTab === 'requests' ? 'px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#7f0000] text-white shadow-sm transition flex items-center gap-1.5' : 'px-3.5 py-1.5 rounded-xl text-xs font-medium bg-white text-slate-600 hover:bg-slate-100 border border-slate-200 transition flex items-center gap-1.5'}">
+                        <span>Reset Requests & Logs</span>
+                        <span id="manage-fp-pending-count" class="hidden px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-300 text-slate-900">0</span>
+                    </button>
+                    <button type="button" data-fp-tab-btn="accounts" onclick="setManageForgotPasswordTab('accounts')" class="${activeTab === 'accounts' ? 'px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#7f0000] text-white shadow-sm transition flex items-center gap-1.5' : 'px-3.5 py-1.5 rounded-xl text-xs font-medium bg-white text-slate-600 hover:bg-slate-100 border border-slate-200 transition flex items-center gap-1.5'}">
+                        <span>Account Recovery & Quick Reset</span>
+                    </button>
+                </div>
+
+                <!-- Dynamic Content Area -->
+                <div id="manage-fp-content">
+                    <div class="py-8 text-center text-slate-400 text-xs animate-pulse">Loading forgot password records...</div>
+                </div>
+            </div>
+        `,
+        submitLabel: null,
+        cancelLabel: 'Close'
+    });
+
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+    refreshManageForgotPassword(false);
+
+    window._forgotPasswordPollInterval = setInterval(() => {
+        if (document.getElementById('manage-fp-content')) {
+            refreshManageForgotPassword(true);
+        } else {
+            clearInterval(window._forgotPasswordPollInterval);
+            window._forgotPasswordPollInterval = null;
+        }
+    }, 4000);
+}
+window.openManageForgotPasswordModal = openManageForgotPasswordModal;
 
 function openEmailWorkloadModal() {
     const profName = document.getElementById('view-faculty-select')?.value;

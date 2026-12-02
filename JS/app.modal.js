@@ -56,6 +56,14 @@ function openModal({ title, body, submitLabel = 'Save', cancelLabel = 'Cancel', 
 
 // Clean transition toggle wrapper for closing
 function closeModal() {
+    if (window._emailPollInterval) {
+        clearInterval(window._emailPollInterval);
+        window._emailPollInterval = null;
+    }
+    if (window._forgotPasswordPollInterval) {
+        clearInterval(window._forgotPasswordPollInterval);
+        window._forgotPasswordPollInterval = null;
+    }
     const root = document.getElementById('global-modal-root');
     const panel = document.getElementById('global-modal-panel');
     if (!root || !panel) return;

@@ -48,4 +48,10 @@ router.delete('/users/:username', verifyToken, requireAcademicHead, apiControlle
 router.get('/settings', verifyToken, apiController.getSettings);
 router.patch('/settings', verifyToken, requireAcademicHead, apiController.updateSettings);
 
+router.get('/forgot-password-requests', verifyToken, requireAcademicHead, apiController.getForgotPasswordRequests);
+router.post('/forgot-password-requests/:id/approve', verifyToken, requireAcademicHead, apiController.approveForgotPasswordRequest);
+router.post('/forgot-password-requests/:id/reject', verifyToken, requireAcademicHead, apiController.rejectForgotPasswordRequest);
+router.delete('/forgot-password-requests/:id', verifyToken, requireAcademicHead, apiController.deleteForgotPasswordRequest);
+router.post('/forgot-password-reset-user', verifyToken, requireAcademicHead, apiController.adminResetUserPassword);
+
 module.exports = router;
