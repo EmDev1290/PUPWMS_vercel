@@ -3794,7 +3794,7 @@ async function openFacultyModal(statusFilter) {
 }
 
 
-function openModal({ title, body, submitLabel = 'Save', onSubmit }) {
+function openModal({ title, body, submitLabel = 'Save', cancelLabel = 'Cancel', onSubmit, onCancel }) {
     ensureModalRoot();
     const root = document.getElementById('global-modal-root');
     const panel = document.getElementById('global-modal-panel');
@@ -3808,17 +3808,23 @@ function openModal({ title, body, submitLabel = 'Save', onSubmit }) {
         </div>
         <div class="p-6 overflow-y-auto max-h-[calc(90vh-170px)]">${body}</div>
         <div class="flex items-center justify-end gap-3 border-t border-slate-200 p-5">
-            <button id="global-modal-cancel" class="px-4 py-2 rounded-2xl border border-slate-300 text-sm text-slate-700 hover:bg-slate-100" type="button">Cancel</button>
-            <button id="global-modal-submit" class="px-4 py-2 rounded-2xl bg-[#7f0000] text-white text-sm font-bold hover:bg-[#660000]" type="button">${submitLabel}</button>
+            <button id="global-modal-cancel" class="px-4 py-2 rounded-2xl border border-slate-300 text-sm text-slate-700 hover:bg-slate-100" type="button">${cancelLabel}</button>
+            ${(submitLabel && submitLabel !== 'null') ? `<button id="global-modal-submit" class="px-4 py-2 rounded-2xl bg-[#7f0000] text-white text-sm font-bold hover:bg-[#660000]" type="button">${submitLabel}</button>` : ''}
         </div>
     `;
     root.classList.remove('hidden');
     root.classList.add('flex');
     document.getElementById('global-modal-close').onclick = closeModal;
-    document.getElementById('global-modal-cancel').onclick = closeModal;
-    document.getElementById('global-modal-submit').onclick = () => {
-        onSubmit?.();
+    document.getElementById('global-modal-cancel').onclick = () => {
+        if (typeof onCancel === 'function') onCancel();
+        else closeModal();
     };
+    const submitBtn = document.getElementById('global-modal-submit');
+    if (submitBtn) {
+        submitBtn.onclick = () => {
+            onSubmit?.();
+        };
+    }
 
     // Attach event listeners for modal form controls
     const unitsInput = document.getElementById('ld-units');
@@ -6952,6 +6958,9 @@ function addExportContextToRows(rows) {
 }
 
 async function initApp() {
+    if (typeof injectSystemGuideButton === 'function') {
+        injectSystemGuideButton();
+    }
     await loadSavedState();
     try {
         const settings = await apiFetch('/api/settings');
@@ -9874,6 +9883,317 @@ window.openEmailSectionModal = openEmailSectionModal;
 window.openEmailWorkloadModal = openEmailWorkloadModal;
 window.openEmailAllFacultyWorkloadsModal = openEmailAllFacultyWorkloadsModal;
 window.viewEmailDetails = viewEmailDetails;
+
+// ============================================================
+// INTERACTIVE SYSTEM USER GUIDE (? GUIDE BUTTON + MODAL)
+// ============================================================
+function getCurrentGuidePageKey() {
+    const path = (window.location.pathname || '').toLowerCase();
+    const file = path.split('/').pop() || 'index.html';
+    if (file === '' || file === 'index.html') return 'login';
+    if (file.includes('dashboard')) return 'dashboard';
+    if (file.includes('program-resources')) return 'program-resources';
+    if (file.includes('add-faculty-profile')) return 'add-faculty-profile';
+    if (file.includes('faculty-profile')) return 'faculty-profile';
+    if (file.includes('faculty-status')) return 'faculty-status';
+    if (file.includes('faculty-loading')) return 'faculty-loading';
+    if (file.includes('faculty-workloads')) return 'faculty-workloads';
+    if (file.includes('section-timetables')) return 'section-timetables';
+    if (file.includes('room-schedules')) return 'room-schedules';
+    if (file.includes('room-management')) return 'room-management';
+    if (file.includes('file-management')) return 'file-management';
+    return 'dashboard';
+}
+
+function getPageGuideCatalog() {
+    return {
+        'login': {
+            title: 'Login & Account Recovery',
+            badge: 'Sign In',
+            summary: 'Sign in with your Academic Head or Academic Aide credentials to access the PUP PQ-Scheduler.',
+            steps: [
+                { title: 'Enter Credentials', detail: 'Type your assigned Username and Password, then click "Enter System" (or press Enter).' },
+                { title: 'Forgot Your Password?', detail: 'Type your Username in the login box first, then click "Forgot Password?". Your username will be filled automatically — enter your ID Number and a new password (at least 8 characters).' },
+                { title: 'Need an Account or ID Number?', detail: 'Contact the Academic Head. They can manage accounts, update Recovery ID Numbers, or approve password resets in Account & System Settings.' }
+            ],
+            tip: 'After 5 consecutive failed attempts, login temporarily locks for security. Wait for the countdown to finish or reset your password.'
+        },
+        'dashboard': {
+            title: 'Dashboard Overview',
+            badge: 'Dashboard',
+            summary: 'Monitor campus-wide faculty counts, room availability, assigned units progress, scheduling conflicts, and overloaded faculty at a glance.',
+            steps: [
+                { title: 'Select Academic Year & Semester', detail: 'Use the top dropdown filters to switch between Academic Years, Semesters, and Programs.' },
+                { title: 'Inspect Summary Cards', detail: 'Click the Faculty cards to view employment/education charts, or click "Assigned Units" to inspect professors and sections that still need classes scheduled.' },
+                { title: 'Review Approvals or History', detail: 'Academic Heads click "Changes for Approval" to approve/reject pending requests in real time. Academic Aides click "Request History" to track submitted requests.' },
+                { title: 'Account & System Settings', detail: 'Click your account block at the bottom-left of the sidebar to change credentials or (for Academic Heads) manage Users, Signatories, Emails, and Forgot Password.' }
+            ],
+            tip: 'Dashboard numbers and pending approval badges sync automatically across devices every few seconds.'
+        },
+        'program-resources': {
+            title: 'Program Resources (Curriculum & Sections)',
+            badge: 'Program Resources',
+            summary: 'Manage degree programs, year-level subjects (lecture/lab hours and bridging subjects), and active class sections.',
+            steps: [
+                { title: 'Choose a Program', detail: 'Click a program tab (BSIT, BSCpE, BSHM, BSOA, Gen-Ed, etc.) or click "Add Program" to create a new one.' },
+                { title: 'Add or Edit Subjects', detail: 'Click "Add Subject" to add a course with Lecture/Lab hours and Semester, or click any existing subject card to edit or delete it.' },
+                { title: 'Manage Active Sections', detail: 'Use "Add Section" to register sections (e.g., BSIT 1-1) so they become selectable in Faculty Loading and Section Timetables.' },
+                { title: 'Export Curriculum', detail: 'Click the Export button to download the program curriculum spreadsheet in official PUP format.' }
+            ],
+            tip: 'Make sure each subject has accurate Lecture and Laboratory hours so Faculty Loading tracks remaining hours accurately.'
+        },
+        'faculty-profile': {
+            title: 'Faculty Profile Directory',
+            badge: 'Faculty Profile',
+            summary: 'View, search, filter, add, edit, and export complete faculty profiles, qualifications, emails, and teaching preferences.',
+            steps: [
+                { title: 'Filter or Search Faculty', detail: 'Filter by Program, Classification (Regular, Designee, Part-Time), or Status (Active/Inactive), or type a name in the search bar.' },
+                { title: 'Inspect Full Profile', detail: 'Select a professor to view their educational attainment, PRC license, specialization, email address, compensation rates, and preferred subjects/times.' },
+                { title: 'Add or Edit a Professor', detail: 'Click "Add Faculty" to create a new profile or "Edit Professor Profile" to update details (including their email for 1-click workload emailing).' },
+                { title: 'Export Roster', detail: 'Use the Export buttons to download formatted Excel faculty profile sheets.' }
+            ],
+            tip: 'Adding each professor\'s email address here automatically pre-fills it when emailing workloads.'
+        },
+        'add-faculty-profile': {
+            title: 'Add New Faculty Profile',
+            badge: 'Add Faculty',
+            summary: 'Register a new instructor with their personal, academic, classification, and scheduling preference details.',
+            steps: [
+                { title: 'Fill Basic & Contact Info', detail: 'Enter the professor\'s Full Name, Email Address, Assigned Program(s), Employment Type, and Classification.' },
+                { title: 'Add Qualifications & Preferences', detail: 'Record Baccalaureate/Masters/Doctorate degrees, Specialization, and Preferred Subjects/Times (these appear as helpful yellow hints during Faculty Loading).' },
+                { title: 'Save Profile', detail: 'Click "Save Faculty Profile" (Academic Head saves directly; Academic Aide submits a request with remarks for approval).' }
+            ],
+            tip: 'Preferred Times entered here will highlight matching cells in light yellow on the Faculty Loading calendar.'
+        },
+        'faculty-status': {
+            title: 'Faculty Status Management',
+            badge: 'Faculty Status',
+            summary: 'Activate or deactivate faculty members to control who can receive teaching loads.',
+            steps: [
+                { title: 'Locate the Instructor', detail: 'Filter by Program or search by name to find the faculty member.' },
+                { title: 'Toggle Active / Inactive', detail: 'Switch a professor\'s status between Active and Inactive. Inactive professors are disabled from Faculty Loading.' },
+                { title: 'Approval Workflow (Aides)', detail: 'If logged in as Academic Aide, enter your remark when prompted so the Academic Head can review and approve the status change.' }
+            ],
+            tip: 'Deactivating a professor removes them from active scheduling to prevent accidental assignments.'
+        },
+        'faculty-loading': {
+            title: 'Faculty Loading (Interactive Scheduler)',
+            badge: 'Faculty Loading',
+            summary: 'Assign subjects, professors, rooms, and time slots to sections using the interactive Weekly Schedule Grid.',
+            steps: [
+                { title: 'Select Scheduling Context', detail: 'At the top, choose the Academic Year, Program, Section, and Semester you want to schedule.' },
+                { title: 'Click an Empty Calendar Slot', detail: 'Click any open day & 30-minute time slot on the Weekly Schedule Grid (cells highlighted in light yellow indicate the selected professor\'s preferred times).' },
+                { title: 'Fill Assignment Details', detail: 'On the right panel, select Professor, Subject, Component Type (Lec / Lab / Lec/Lab), Load Type, Building, Room, and Hours.' },
+                { title: 'Apply, Edit, or Remove Load', detail: 'Click "Apply Load" to schedule (the system automatically checks room, professor, and section conflicts). Click any existing card on the grid to edit or remove it.' }
+            ],
+            tip: 'Color Legend: Green = Regular Load · Blue = Part-Time Load · Amber = Temporary Substitute · Orange = Bridging Subject.'
+        },
+        'faculty-workloads': {
+            title: 'Faculty Workloads & Email Distribution',
+            badge: 'Faculty Workloads',
+            summary: 'Inspect individual professor calendars, unit summaries, print/export official Excel workloads, and email schedules to faculty.',
+            steps: [
+                { title: 'Select Professor & Term', detail: 'Pick the Academic Year, Semester, Program Filter, and Professor from the top dropdowns.' },
+                { title: 'Review Load Breakdown', detail: 'Check Regular, Part-Time, and Temporary Substitute load counts, total hours, and weekly calendar blocks.' },
+                { title: 'Print or Export Excel', detail: 'Click "Print Workload" for a printable layout or "Export Reports" to download individual or summary Excel files.' },
+                { title: 'Email Workloads', detail: 'Click "Email Workload" to send the current professor\'s schedule with Excel attachment (via System Email, 1-Click PUP Outlook, or Gmail), or "Email All Faculty" for batch sending.' }
+            ],
+            tip: 'All sent workload emails are automatically logged in real time under Account Settings → Manage Emails.'
+        },
+        'section-timetables': {
+            title: 'Section Timetables',
+            badge: 'Section Timetables',
+            summary: 'View complete weekly class schedules per section, export formatted Excel timetables, and email them to class presidents.',
+            steps: [
+                { title: 'Choose Term & Section', detail: 'Select the Academic Year, Semester, and target Section (e.g., BSHM 1-1) to load its weekly timetable.' },
+                { title: 'Export Single or All Sections', detail: 'Click "Export Schedule" for the selected section or "Export All" to download a multi-sheet Excel workbook of all sections.' },
+                { title: 'Email Timetable', detail: 'Click "Email Timetable" to send the section schedule (with attached Excel timetable) to the Class President.' }
+            ],
+            tip: 'Use the Fullscreen button on the right to expand the timetable grid for easier classroom review.'
+        },
+        'room-schedules': {
+            title: 'Room Schedules',
+            badge: 'Room Schedules',
+            summary: 'Check room occupancy across the week by building and export formatted room schedule spreadsheets.',
+            steps: [
+                { title: 'Filter Building & Room', detail: 'Choose the Academic Year, Semester, Building (Main / New Building), and specific Room.' },
+                { title: 'Inspect Weekly Occupancy', detail: 'Review which subjects, professors, and sections occupy the room across Monday–Sunday.' },
+                { title: 'Export Room Schedules', detail: 'Click "Export Room Schedule" for the selected room or "Export Room Schedule (All)" to export all rooms in one workbook.' }
+            ],
+            tip: 'Room schedules update automatically whenever classes are added, edited, or removed in Faculty Loading.'
+        },
+        'room-management': {
+            title: 'Room Management',
+            badge: 'Room Management',
+            summary: 'Manage campus buildings and rooms available for class scheduling.',
+            steps: [
+                { title: 'Browse Rooms by Building', detail: 'View all registered rooms grouped under Main Building, New Building, or custom buildings.' },
+                { title: 'Add a New Room', detail: 'Click "Add Room", enter the room name/code and building, then save.' },
+                { title: 'Remove Unused Rooms', detail: 'Click the delete icon on a room card to remove it (Academic Aides submit a request with remarks for Academic Head approval).' }
+            ],
+            tip: 'Rooms added here appear immediately in Faculty Loading and Room Schedules.'
+        },
+        'file-management': {
+            title: 'File Management & Database Sync',
+            badge: 'File Management',
+            summary: 'Upload official Excel (.xlsx) or OpenDocument (.ods) spreadsheets and synchronize Rooms, Faculty Profiles, and Course Offerings into the database.',
+            steps: [
+                { title: 'Upload Spreadsheets', detail: 'Drag & drop or click the Upload area to add Room Assignment, Faculty Profile, or Course Offering spreadsheets (.xlsx / .ods).' },
+                { title: 'Manage Existing Files', detail: 'Review files in the Spreadsheet Directory and click the trash icon to remove outdated files.' },
+                { title: 'Scan and Sync Database', detail: 'Click "Scan and Sync Database" to parse active spreadsheets and update Rooms, Faculty, Sections, and Subjects in the cloud database.' }
+            ],
+            tip: 'Scanning preserves your existing Faculty Loading class schedules and manually saved faculty emails.'
+        }
+    };
+}
+
+function setSystemGuideTab(tab) {
+    window._systemGuideTab = tab === 'workflow' ? 'workflow' : 'page';
+    document.querySelectorAll('[data-guide-tab]').forEach(btn => {
+        const active = btn.dataset.guideTab === window._systemGuideTab;
+        btn.className = active
+            ? 'px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#7f0000] text-white shadow-sm transition'
+            : 'px-3.5 py-1.5 rounded-xl text-xs font-medium bg-white text-slate-600 hover:bg-slate-100 border border-slate-200 transition';
+    });
+    renderSystemGuideBody();
+}
+window.setSystemGuideTab = setSystemGuideTab;
+
+function renderSystemGuideBody() {
+    const container = document.getElementById('system-guide-body');
+    if (!container) return;
+
+    const tab = window._systemGuideTab || 'page';
+    const pageKey = getCurrentGuidePageKey();
+    const catalog = getPageGuideCatalog();
+    const guide = catalog[pageKey] || catalog.dashboard;
+    const isLoggedIn = Boolean(getCurrentUserFromSession()?.token);
+    const isHead = isLoggedIn && isAcademicHeadUser();
+    const isAide = isLoggedIn && isAcademicAideUser();
+
+    if (tab === 'page') {
+        const roleBox = isHead
+            ? `<div class="rounded-2xl bg-purple-50 border border-purple-200 p-3 text-xs text-purple-900">
+                   <span class="font-bold">Academic Head Access:</span> Your edits apply immediately across all devices. Check <strong>Changes for Approval</strong> on the Dashboard for Aide requests, and click your bottom-left profile for <strong>User Management</strong>, <strong>Signatories</strong>, <strong>Manage Emails</strong>, and <strong>Manage Forgot Password</strong>.
+               </div>`
+            : isAide
+                ? `<div class="rounded-2xl bg-blue-50 border border-blue-200 p-3 text-xs text-blue-900">
+                       <span class="font-bold">Academic Aide Access:</span> Structural changes (adding/editing/deleting faculty, subjects, sections, or rooms) require a short remark and are sent to the Academic Head in real time. Track approval status anytime via <strong>Request History</strong> on the Dashboard.
+                   </div>`
+                : '';
+
+        container.innerHTML = `
+            <div class="space-y-4">
+                <div class="rounded-2xl bg-slate-50 border border-slate-200 p-4">
+                    <div class="flex items-center justify-between gap-2 mb-1">
+                        <h4 class="text-sm font-bold text-slate-900">${escapeHtml(guide.title)}</h4>
+                        <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-red-50 text-[#7f0000] border border-red-200">${escapeHtml(guide.badge)}</span>
+                    </div>
+                    <p class="text-xs text-slate-600 leading-relaxed">${escapeHtml(guide.summary)}</p>
+                </div>
+
+                <div class="space-y-2.5">
+                    ${guide.steps.map((step, idx) => `
+                        <div class="flex items-start gap-3 rounded-2xl bg-white border border-slate-200 p-3 shadow-xs">
+                            <div class="w-6 h-6 rounded-full bg-[#7f0000] text-white text-xs font-bold flex items-center justify-center flex-shrink-0 mt-0.5">${idx + 1}</div>
+                            <div>
+                                <div class="text-xs font-bold text-slate-800">${escapeHtml(step.title)}</div>
+                                <div class="text-xs text-slate-600 mt-0.5 leading-relaxed">${escapeHtml(step.detail)}</div>
+                            </div>
+                        </div>
+                    `).join('')}
+                </div>
+
+                ${guide.tip ? `
+                    <div class="rounded-2xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900 flex items-start gap-2">
+                        <i data-lucide="lightbulb" class="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5"></i>
+                        <span><strong>Tip:</strong> ${escapeHtml(guide.tip)}</span>
+                    </div>
+                ` : ''}
+
+                ${roleBox}
+            </div>
+        `;
+    } else {
+        const workflowSteps = [
+            { num: 1, title: 'Import Spreadsheets (Optional)', page: isHead ? 'file-management.html' : null, desc: 'Academic Heads can upload Room, Faculty Profile, and Course Offering Excel/ODS files in File Management and click "Scan and Sync Database".' },
+            { num: 2, title: 'Verify Rooms & Buildings', page: isLoggedIn ? 'room-management.html' : null, desc: 'Check or add rooms under Main Building and New Building in Room Management.' },
+            { num: 3, title: 'Set Up Programs, Sections & Subjects', page: isLoggedIn ? 'program-resources.html' : null, desc: 'Manage curriculum subjects (Lecture/Lab hours, Bridging) and active class sections in Program Resources.' },
+            { num: 4, title: 'Maintain Faculty Profiles & Active Status', page: isLoggedIn ? 'faculty-profile.html' : null, desc: 'Add/update instructors, emails, classifications, and preferred times in Faculty Profile, and control availability in Faculty Status.' },
+            { num: 5, title: 'Build Schedules in Faculty Loading', page: isLoggedIn ? 'faculty-loading.html' : null, desc: 'Select Program, Section, Academic Year, and Semester → click an empty slot on the Weekly Schedule Grid → assign Professor, Subject, Room, and Hours.' },
+            { num: 6, title: 'Review, Export & Email Schedules', page: isLoggedIn ? 'faculty-workloads.html' : null, desc: 'Inspect and export Excel files or email schedules directly from Faculty Workloads, Section Timetables, and Room Schedules.' },
+            { num: 7, title: 'Approvals, Emails & Security Settings', page: isLoggedIn ? 'dashboard.html' : null, desc: 'Use Changes for Approval / Request History for real-time cross-device approvals, and click your bottom-left profile for Account Settings, Manage Emails, and Manage Forgot Password.' }
+        ];
+
+        container.innerHTML = `
+            <div class="space-y-2.5">
+                <p class="text-xs text-slate-600 mb-2">Follow these steps in order to set up a semester and distribute official schedules:</p>
+                ${workflowSteps.map(step => `
+                    <div class="flex items-start justify-between gap-3 rounded-2xl bg-white border border-slate-200 p-3 shadow-xs">
+                        <div class="flex items-start gap-3">
+                            <div class="w-6 h-6 rounded-full bg-[#7f0000] text-white text-xs font-bold flex items-center justify-center flex-shrink-0 mt-0.5">${step.num}</div>
+                            <div>
+                                <div class="text-xs font-bold text-slate-800">${escapeHtml(step.title)}</div>
+                                <div class="text-xs text-slate-600 mt-0.5 leading-relaxed">${escapeHtml(step.desc)}</div>
+                            </div>
+                        </div>
+                        ${step.page ? `<a href="${step.page}" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-700 whitespace-nowrap flex-shrink-0 transition">Open &rarr;</a>` : ''}
+                    </div>
+                `).join('')}
+            </div>
+        `;
+    }
+
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function openSystemGuideModal() {
+    window._systemGuideTab = 'page';
+    const pageKey = getCurrentGuidePageKey();
+    const isLogin = pageKey === 'login';
+
+    openModal({
+        title: 'System User Guide',
+        body: `
+            <div class="space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
+                    <div class="flex items-center gap-2">
+                        <button type="button" data-guide-tab="page" onclick="setSystemGuideTab('page')" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-[#7f0000] text-white shadow-sm transition">
+                            This Page Guide
+                        </button>
+                        ${!isLogin ? `
+                        <button type="button" data-guide-tab="workflow" onclick="setSystemGuideTab('workflow')" class="px-3.5 py-1.5 rounded-xl text-xs font-medium bg-white text-slate-600 hover:bg-slate-100 border border-slate-200 transition">
+                            Full System Workflow
+                        </button>
+                        ` : ''}
+                    </div>
+                    <span class="text-[11px] text-slate-400 font-medium">PUP PQ-Scheduler Help</span>
+                </div>
+                <div id="system-guide-body"></div>
+            </div>
+        `,
+        submitLabel: null,
+        cancelLabel: 'Close'
+    });
+
+    renderSystemGuideBody();
+}
+window.openSystemGuideModal = openSystemGuideModal;
+
+function injectSystemGuideButton() {
+    if (document.getElementById('system-guide-fab')) return;
+    const btn = document.createElement('button');
+    btn.id = 'system-guide-fab';
+    btn.type = 'button';
+    btn.title = 'Open Step-by-Step User Guide';
+    btn.setAttribute('aria-label', 'Open System User Guide');
+    btn.className = 'fixed bottom-5 right-5 z-[900] print:hidden inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#7f0000] hover:bg-[#660000] text-white text-xs font-bold shadow-lg shadow-red-950/30 border border-amber-300/60 transition-all hover:scale-105 active:scale-95 cursor-pointer';
+    btn.innerHTML = `<i data-lucide="help-circle" class="w-4 h-4 text-amber-300"></i><span>Guide</span>`;
+    btn.onclick = openSystemGuideModal;
+    document.body.appendChild(btn);
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+window.injectSystemGuideButton = injectSystemGuideButton;
 
 document.addEventListener('DOMContentLoaded', initApp);
 // ✅ End of file. No extra brackets here.
