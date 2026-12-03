@@ -7,6 +7,7 @@ const isOptionalText = (value, maxLength) => value === undefined || value === nu
 const isPositiveInteger = value => Number.isInteger(Number(value)) && Number(value) > 0;
 const isPositiveNumber = value => !isNaN(Number(value)) && Number(value) > 0;
 const isNonNegativeInteger = value => Number.isInteger(Number(value)) && Number(value) >= 0;
+const isNonNegativeNumber = value => value !== '' && value !== null && value !== undefined && Number.isFinite(Number(value)) && Number(value) >= 0;
 const getSubjectHours = body => {
     const hasComponents = body.lec_units !== undefined || body.lab_units !== undefined || body.lec !== undefined || body.lab !== undefined;
     const lec = hasComponents ? Number(body.lec_units ?? body.lec ?? 0) : Number(body.units);
@@ -20,8 +21,73 @@ const getYearLevelForSection = section => {
     if (String(section || '').includes('4-')) return '4th Year';
     return '1st Year';
 };
-const isValidSemester = value => ['1', '2', '1st Semester', '2nd Semester', 'Summer Term', 'Bridging'].includes(String(value));
+const isValidSemester = value => ['1', '2', '3', '1st Semester', '2nd Semester', 'Summer Term', 'Summer Semester', 'Summer', 'Bridging'].includes(String(value || '').trim());
 const isValidId = value => /^[a-zA-Z0-9_\-]+$/.test(String(value));
+
+const resolveProgramDoc = async (db, sanitizeDocId, programName) => {
+    const trimmed = String(programName || '').trim();
+    const sanitizedId = sanitizeDocId(trimmed);
+    const canonicalRef = db.collection('programs').doc(sanitizedId);
+    const canonicalSnap = await canonicalRef.get();
+
+    const legacyRef = (trimmed && trimmed !== sanitizedId && !trimmed.includes('/'))
+        ? db.collection('programs').doc(trimmed)
+        : null;
+    const legacySnap = legacyRef ? await legacyRef.get().catch(() => null) : null;
+
+    if (!canonicalSnap.exists && (!legacySnap || !legacySnap.exists)) {
+        const byNameSnap = await db.collection('programs').where('name', '==', trimmed).limit(1).get().catch(() => null);
+        if (byNameSnap && !byNameSnap.empty) {
+            const foundDoc = byNameSnap.docs[0];
+            const foundData = foundDoc.data() || {};
+            return {
+                ref: foundDoc.ref,
+                data: {
+                    ...foundData,
+                    name: foundData.name || trimmed,
+                    sections: Array.isArray(foundData.sections) ? foundData.sections : [],
+                    subjects: Array.isArray(foundData.subjects) ? foundData.subjects : []
+                },
+                exists: true,
+                legacyRef: null
+            };
+        }
+    }
+
+    const baseData = canonicalSnap.exists ? (canonicalSnap.data() || {}) : {};
+    const legacyData = (legacySnap && legacySnap.exists) ? (legacySnap.data() || {}) : null;
+
+    const sectionsSet = new Set([
+        ...(Array.isArray(baseData.sections) ? baseData.sections : []),
+        ...(Array.isArray(legacyData?.sections) ? legacyData.sections : [])
+    ].map(s => String(s || '').trim()).filter(Boolean));
+
+    const combinedSubjects = [];
+    const seenSubjects = new Set();
+    const pushSub = (sub) => {
+        if (!sub || !sub.subject_name) return;
+        const key = `${String(sub.year_level || '').trim().toLowerCase()}::${String(sub.semester || '').trim().toLowerCase()}::${String(sub.subject_name || '').trim().toLowerCase()}`;
+        if (!seenSubjects.has(key)) {
+            seenSubjects.add(key);
+            combinedSubjects.push(sub);
+        }
+    };
+    (Array.isArray(baseData.subjects) ? baseData.subjects : []).forEach(pushSub);
+    (Array.isArray(legacyData?.subjects) ? legacyData.subjects : []).forEach(pushSub);
+
+    return {
+        ref: canonicalRef,
+        data: {
+            ...(legacyData || {}),
+            ...baseData,
+            name: baseData.name || legacyData?.name || trimmed,
+            sections: Array.from(sectionsSet),
+            subjects: combinedSubjects
+        },
+        exists: canonicalSnap.exists || Boolean(legacySnap && legacySnap.exists),
+        legacyRef: (legacySnap && legacySnap.exists) ? legacyRef : null
+    };
+};
 
 const normalizeProgramCode = name => {
     if (!name) return '';
@@ -90,29 +156,56 @@ exports.getInitialState = async (req, res) => {
             try {
                 const { db } = require('../config/firestore');
 
-                const [roomsSnap, facultySnap, loadsSnap, programsSnap] = await Promise.all([
+                const [roomsSnap, facultySnap, loadsSnap, programsSnap, sySnap] = await Promise.all([
                     db.collection('rooms').get(),
                     db.collection('faculty').get(),
                     db.collection('loads').get(),
-                    db.collection('programs').get()
+                    db.collection('programs').get(),
+                    db.collection('school_years').get().catch(() => ({ docs: [] }))
                 ]);
 
                 roomRows = roomsSnap.docs.map(d => d.data());
                 facultyRows = facultySnap.docs.map(d => d.data());
                 loadRows = loadsSnap.docs.map(d => d.data());
 
+                const seenProgramNames = new Set();
+                const seenSections = new Set();
+                const seenSubjects = new Set();
+
                 programsSnap.docs.forEach(d => {
-                    const data = d.data();
-                    progRows.push({ name: data.name });
-                    (data.sections || []).forEach(sec => {
-                        sectionRows.push({ program_name: data.name, section_name: sec });
+                    const data = d.data() || {};
+                    const progName = String(data.name || d.id || '').trim();
+                    if (!progName) return;
+                    if (!seenProgramNames.has(progName)) {
+                        seenProgramNames.add(progName);
+                        progRows.push({ name: progName });
+                    }
+                    (Array.isArray(data.sections) ? data.sections : []).forEach(sec => {
+                        const trimmedSec = String(sec || '').trim();
+                        const secKey = `${progName}::${trimmedSec}`;
+                        if (trimmedSec && !seenSections.has(secKey)) {
+                            seenSections.add(secKey);
+                            sectionRows.push({ program_name: progName, section_name: trimmedSec });
+                        }
                     });
-                    (data.subjects || []).forEach(sub => {
-                        subjectRows.push({ ...sub, program_name: data.name });
+                    (Array.isArray(data.subjects) ? data.subjects : []).forEach(sub => {
+                        if (!sub || !sub.subject_name) return;
+                        const subKey = `${progName}::${String(sub.year_level || '').trim()}::${String(sub.semester || '').trim()}::${String(sub.subject_name || '').trim()}`.toLowerCase();
+                        if (!seenSubjects.has(subKey)) {
+                            seenSubjects.add(subKey);
+                            subjectRows.push({ ...sub, program_name: progName });
+                        }
                     });
                 });
-                const sySet = new Set(loadRows.map(l => l.sy).filter(Boolean));
-                sySet.add('AY 2025-2026');
+                const sySet = new Set();
+                sySnap.docs.forEach(d => {
+                    const syName = String(d.data()?.name || d.id || '').trim();
+                    if (syName) sySet.add(syName);
+                });
+                loadRows.forEach(l => {
+                    if (l.sy) sySet.add(String(l.sy).trim());
+                });
+                if (sySet.size === 0) sySet.add('AY 2025-2026');
                 syRows = Array.from(sySet).map(name => ({ name }));
             } catch (fsErr) {
                 console.error('Firestore fallback failed:', fsErr.message);
@@ -167,26 +260,32 @@ exports.getInitialState = async (req, res) => {
         const programs = {};
         progRows.forEach(p => {
             const progName = p.name;
-            const sections = sectionRows.filter(s => s.program_name === progName).map(s => s.section_name);
+            const sections = [...new Set(sectionRows.filter(s => s.program_name === progName).map(s => s.section_name))];
             const profs = facultyRows.filter(f => matchesProgram(f.program, progName)).map(f => f.name);
 
             const subjects = {};
             const bridgingSubjects = [];
             const progSubs = subjectRows.filter(s => s.program_name === progName);
             progSubs.forEach(s => {
-                const lecUnits = Number(s.lec_units ?? s.lec ?? s.units) || 0;
-                const labUnits = Number(s.lab_units ?? s.lab) || 0;
+                const hasComponentHours = (s.lec_units !== undefined && s.lec_units !== null)
+                    || (s.lab_units !== undefined && s.lab_units !== null)
+                    || (s.lec !== undefined && s.lec !== null)
+                    || (s.lab !== undefined && s.lab !== null);
+                const lecUnits = hasComponentHours ? (Number(s.lec_units ?? s.lec ?? 0) || 0) : (Number(s.units) || 0);
+                const labUnits = hasComponentHours ? (Number(s.lab_units ?? s.lab ?? 0) || 0) : 0;
+                const totalUnits = (lecUnits + labUnits) > 0 ? (lecUnits + labUnits) : (Number(s.units) || 0);
                 const subject = {
                     name: s.subject_name,
                     lec_units: lecUnits,
                     lab_units: labUnits,
-                    units: lecUnits + labUnits
+                    units: totalUnits
                 };
                 subject.is_bridging = !!s.is_bridging;
                 const semKey = s.semester || (subject.is_bridging ? 'Bridging' : '1st Semester');
-                if (!subjects[s.year_level]) subjects[s.year_level] = {};
-                if (!subjects[s.year_level][semKey]) subjects[s.year_level][semKey] = [];
-                subjects[s.year_level][semKey].push(subject);
+                const yearKey = s.year_level || '1st Year';
+                if (!subjects[yearKey]) subjects[yearKey] = {};
+                if (!subjects[yearKey][semKey]) subjects[yearKey][semKey] = [];
+                subjects[yearKey][semKey].push(subject);
                 if (subject.is_bridging) {
                     bridgingSubjects.push(subject);
                 }
@@ -302,11 +401,14 @@ exports.getSchoolYears = async (req, res) => {
                     db.collection('loads').get().catch(() => ({ docs: [] }))
                 ]);
                 const set = new Set();
-                sySnap.docs.forEach(d => set.add(d.id || d.data().name));
-                loadsSnap.docs.forEach(d => {
-                    if (d.data().sy) set.add(d.data().sy);
+                sySnap.docs.forEach(d => {
+                    const name = String(d.data()?.name || d.id || '').trim();
+                    if (name) set.add(name);
                 });
-                set.add('AY 2025-2026');
+                loadsSnap.docs.forEach(d => {
+                    if (d.data().sy) set.add(String(d.data().sy).trim());
+                });
+                if (set.size === 0) set.add('AY 2025-2026');
                 syNames = Array.from(set);
             } catch (fsErr) {
                 syNames = ['AY 2025-2026'];
@@ -326,6 +428,9 @@ exports.createSchoolYear = async (req, res) => {
             return res.status(400).json({ error: 'Valid academic year name is required' });
         }
         const trimmedName = name.trim();
+        let mysqlSaved = false;
+        let firestoreSaved = false;
+        let lastErr = null;
         if (knex.isMySqlAvailable() !== false) {
             try {
                 const hasTable = await knex.schema.hasTable('school_years');
@@ -335,14 +440,23 @@ exports.createSchoolYear = async (req, res) => {
                     });
                 }
                 await knex('school_years').insert({ name: trimmedName }).onConflict('name').ignore();
+                mysqlSaved = true;
             } catch (err) {
                 knex.setMySqlUnavailable();
+                lastErr = err;
             }
         }
         try {
-            const { db } = require('../config/firestore');
-            await db.collection('school_years').doc(trimmedName).set({ name: trimmedName }, { merge: true });
-        } catch (fsErr) { }
+            const { db, sanitizeDocId } = require('../config/firestore');
+            await db.collection('school_years').doc(sanitizeDocId(trimmedName)).set({ name: trimmedName }, { merge: true });
+            firestoreSaved = true;
+        } catch (fsErr) {
+            lastErr = fsErr;
+            console.error('Firestore create school year failed:', fsErr.message);
+        }
+        if (!mysqlSaved && !firestoreSaved) {
+            return res.status(500).json({ error: lastErr?.message || 'Failed to save academic year' });
+        }
         res.json({ success: true, name: trimmedName });
     } catch (err) {
         console.error('Error creating school year:', err);
@@ -352,20 +466,42 @@ exports.createSchoolYear = async (req, res) => {
 
 exports.deleteSchoolYear = async (req, res) => {
     try {
-        const { name } = req.body;
-        if (!name || typeof name !== 'string') return res.status(400).json({ error: 'Valid academic year name is required' });
-        const trimmedName = name.trim();
+        const name = req.params?.name || req.body?.name;
+        if (!name || typeof name !== 'string' || !name.trim()) {
+            return res.status(400).json({ error: 'Valid academic year name is required' });
+        }
+        const trimmedName = decodeURIComponent(name).trim();
+        let mysqlSaved = false;
+        let firestoreSaved = false;
+        let lastErr = null;
         if (knex.isMySqlAvailable() !== false) {
             try {
                 await knex('school_years').where({ name: trimmedName }).del();
+                mysqlSaved = true;
             } catch (err) {
                 knex.setMySqlUnavailable();
+                lastErr = err;
             }
         }
         try {
-            const { db } = require('../config/firestore');
-            await db.collection('school_years').doc(trimmedName).delete();
-        } catch (fsErr) { }
+            const { db, sanitizeDocId } = require('../config/firestore');
+            const sanitizedId = sanitizeDocId(trimmedName);
+            await db.collection('school_years').doc(sanitizedId).delete().catch(() => {});
+            if (trimmedName !== sanitizedId && !trimmedName.includes('/')) {
+                await db.collection('school_years').doc(trimmedName).delete().catch(() => {});
+            }
+            const byNameSnap = await db.collection('school_years').where('name', '==', trimmedName).get().catch(() => null);
+            if (byNameSnap && !byNameSnap.empty) {
+                await Promise.all(byNameSnap.docs.map(doc => doc.ref.delete()));
+            }
+            firestoreSaved = true;
+        } catch (fsErr) {
+            lastErr = fsErr;
+            console.error('Firestore delete school year failed:', fsErr.message);
+        }
+        if (!mysqlSaved && !firestoreSaved) {
+            return res.status(500).json({ error: lastErr?.message || 'Failed to delete academic year' });
+        }
         res.json({ success: true });
     } catch (err) {
         console.error('Error deleting school year:', err);
@@ -856,21 +992,125 @@ exports.createProgram = async (req, res) => {
     try {
         const { name } = req.body;
         if (!isText(name, 100)) return res.status(400).json({ error: 'Program name must be valid text' });
+        const trimmedName = name.trim();
+        let mysqlSaved = false;
+        let firestoreSaved = false;
+        let lastErr = null;
+
         if (knex.isMySqlAvailable() !== false) {
             try {
-                await knex('programs').insert({ name: name.trim() }).onConflict('name').merge();
+                await knex('programs').insert({ name: trimmedName }).onConflict('name').merge();
+                mysqlSaved = true;
             } catch (dbErr) {
                 knex.setMySqlUnavailable();
+                lastErr = dbErr;
                 console.warn('Knex create program failed:', dbErr.message);
             }
         }
 
         try {
-            const { db } = require('../config/firestore');
-            await db.collection('programs').doc(name.trim()).set({ name: name.trim() }, { merge: true });
-        } catch (fsErr) { }
+            const { db, sanitizeDocId } = require('../config/firestore');
+            const resolved = await resolveProgramDoc(db, sanitizeDocId, trimmedName);
+            await resolved.ref.set({
+                name: trimmedName,
+                sections: resolved.data.sections || [],
+                subjects: resolved.data.subjects || []
+            }, { merge: true });
+            if (resolved.legacyRef) {
+                await resolved.legacyRef.delete().catch(() => {});
+            }
+            firestoreSaved = true;
+        } catch (fsErr) {
+            lastErr = fsErr;
+            console.error('Firestore create program failed:', fsErr.message);
+        }
 
-        res.json({ success: true });
+        if (!mysqlSaved && !firestoreSaved) {
+            return res.status(500).json({ error: lastErr?.message || 'Unable to save program to database' });
+        }
+        res.json({ success: true, name: trimmedName });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: err.message });
+    }
+};
+
+exports.renameProgram = async (req, res) => {
+    try {
+        const { old_name, new_name } = req.body;
+        if (!isText(old_name, 100) || !isText(new_name, 100)) {
+            return res.status(400).json({ error: 'Both current and new program names must be valid text' });
+        }
+        const trimmedOld = old_name.trim();
+        const trimmedNew = new_name.trim();
+        if (trimmedOld === trimmedNew) return res.json({ success: true, name: trimmedNew });
+
+        let mysqlSaved = false;
+        let firestoreSaved = false;
+        let lastErr = null;
+
+        if (knex.isMySqlAvailable() !== false) {
+            try {
+                await knex('programs').insert({ name: trimmedNew }).onConflict('name').merge();
+                await knex('program_sections').where({ program_name: trimmedOld }).update({ program_name: trimmedNew });
+                await knex('program_subjects').where({ program_name: trimmedOld }).update({ program_name: trimmedNew });
+                await knex('loads').where({ program: trimmedOld }).update({ program: trimmedNew });
+                await knex('faculty').where({ program: trimmedOld }).update({ program: trimmedNew });
+                await knex('programs').where({ name: trimmedOld }).del();
+                mysqlSaved = true;
+            } catch (dbErr) {
+                knex.setMySqlUnavailable();
+                lastErr = dbErr;
+                console.warn('Knex rename program failed:', dbErr.message);
+            }
+        }
+
+        try {
+            const { db, sanitizeDocId } = require('../config/firestore');
+            const oldDoc = await resolveProgramDoc(db, sanitizeDocId, trimmedOld);
+            const newRef = db.collection('programs').doc(sanitizeDocId(trimmedNew));
+            const updatedSubjects = (oldDoc.data.subjects || []).map(s => ({ ...s, program_name: trimmedNew }));
+            await newRef.set({
+                name: trimmedNew,
+                sections: oldDoc.data.sections || [],
+                subjects: updatedSubjects
+            }, { merge: true });
+            if (oldDoc.ref.id !== newRef.id) {
+                await oldDoc.ref.delete().catch(() => {});
+            }
+            if (oldDoc.legacyRef && oldDoc.legacyRef.id !== newRef.id) {
+                await oldDoc.legacyRef.delete().catch(() => {});
+            }
+
+            // Update loads and faculty referencing old program name
+            const [loadsSnap, facultySnap] = await Promise.all([
+                db.collection('loads').where('program', '==', trimmedOld).get().catch(() => ({ docs: [] })),
+                db.collection('faculty').get().catch(() => ({ docs: [] }))
+            ]);
+            const updates = [];
+            loadsSnap.docs.forEach(d => {
+                updates.push(d.ref.set({ program: trimmedNew }, { merge: true }));
+            });
+            facultySnap.docs.forEach(d => {
+                const progStr = String(d.data()?.program || '');
+                if (!progStr) return;
+                const parts = progStr.split(',').map(p => p.trim());
+                if (parts.includes(trimmedOld)) {
+                    const replaced = parts.map(p => (p === trimmedOld ? trimmedNew : p)).join(', ');
+                    updates.push(d.ref.set({ program: replaced }, { merge: true }));
+                }
+            });
+            if (updates.length > 0) await Promise.all(updates);
+            firestoreSaved = true;
+        } catch (fsErr) {
+            lastErr = fsErr;
+            console.error('Firestore rename program failed:', fsErr.message);
+        }
+
+        if (!mysqlSaved && !firestoreSaved) {
+            return res.status(500).json({ error: lastErr?.message || 'Unable to rename program in database' });
+        }
+        res.json({ success: true, name: trimmedNew });
     } catch (err) {
         console.error(err);
         res.status(500).json({ error: err.message });
@@ -883,23 +1123,47 @@ exports.createSection = async (req, res) => {
         if (!isText(program_name, 100) || !isText(section_name, 100)) {
             return res.status(400).json({ error: 'Program and section names must be valid text' });
         }
+        const trimmedProgram = program_name.trim();
+        const trimmedSection = section_name.trim();
+        let mysqlSaved = false;
+        let firestoreSaved = false;
+        let lastErr = null;
+
         if (knex.isMySqlAvailable() !== false) {
             try {
-                await knex('program_sections').insert({ program_name: program_name.trim(), section_name: section_name.trim() });
+                await knex('program_sections').insert({ program_name: trimmedProgram, section_name: trimmedSection });
+                mysqlSaved = true;
             } catch (dbErr) {
                 knex.setMySqlUnavailable();
+                lastErr = dbErr;
                 console.warn('Knex create section failed:', dbErr.message);
             }
         }
 
         try {
-            const { db } = require('../config/firestore');
-            const { FieldValue } = require('firebase-admin/firestore');
-            await db.collection('programs').doc(program_name.trim()).update({
-                sections: FieldValue.arrayUnion(section_name.trim())
-            });
-        } catch (fsErr) { }
+            const { db, sanitizeDocId } = require('../config/firestore');
+            const resolved = await resolveProgramDoc(db, sanitizeDocId, trimmedProgram);
+            const sections = Array.isArray(resolved.data.sections) ? [...resolved.data.sections] : [];
+            if (!sections.includes(trimmedSection)) {
+                sections.push(trimmedSection);
+            }
+            await resolved.ref.set({
+                name: trimmedProgram,
+                sections,
+                subjects: resolved.data.subjects || []
+            }, { merge: true });
+            if (resolved.legacyRef) {
+                await resolved.legacyRef.delete().catch(() => {});
+            }
+            firestoreSaved = true;
+        } catch (fsErr) {
+            lastErr = fsErr;
+            console.error('Firestore create section failed:', fsErr.message);
+        }
 
+        if (!mysqlSaved && !firestoreSaved) {
+            return res.status(500).json({ error: lastErr?.message || 'Unable to save section to database' });
+        }
         res.json({ success: true });
     } catch (err) {
         console.error(err);
@@ -910,38 +1174,76 @@ exports.createSection = async (req, res) => {
 exports.createSubject = async (req, res) => {
     try {
         const { program_name, year_level, semester, subject_name } = req.body;
-        const isBridging = req.body.is_bridging === true || req.body.is_bridging === 1;
+        const isBridging = req.body.is_bridging === true || req.body.is_bridging === 1 || req.body.is_bridging === 'true';
         const { lec, lab, units } = getSubjectHours(req.body);
         if (!isText(program_name, 100) || !isText(year_level, 50)
             || (!isBridging && !isValidSemester(semester)) || !isText(subject_name, 255)
-            || !isNonNegativeInteger(lec) || !isNonNegativeInteger(lab)
-            || units < 1 || units > 30) {
+            || !isNonNegativeNumber(lec) || !isNonNegativeNumber(lab)
+            || units < 0.5 || units > 30) {
             return res.status(400).json({ error: 'Subject fields are invalid or exceed their allowed limits' });
         }
-        const resolvedSemester = semester || (isBridging ? 'Bridging' : '1st Semester');
+        const trimmedProgram = program_name.trim();
+        const trimmedYear = year_level.trim();
+        const resolvedSemester = String(semester || (isBridging ? 'Bridging' : '1st Semester')).trim();
+        const trimmedSubject = subject_name.trim();
         const subjectObj = {
-            program_name: program_name.trim(), year_level: year_level.trim(), semester: resolvedSemester,
-            subject_name: subject_name.trim(), lec_units: lec, lab_units: lab, units, is_bridging: isBridging
+            program_name: trimmedProgram,
+            year_level: trimmedYear,
+            semester: resolvedSemester,
+            subject_name: trimmedSubject,
+            lec_units: lec,
+            lab_units: lab,
+            units,
+            is_bridging: isBridging
         };
+
+        let mysqlSaved = false;
+        let firestoreSaved = false;
+        let lastErr = null;
 
         if (knex.isMySqlAvailable() !== false) {
             try {
                 await knex('program_subjects').insert(subjectObj);
+                mysqlSaved = true;
             } catch (dbErr) {
                 knex.setMySqlUnavailable();
+                lastErr = dbErr;
                 console.warn('Knex create subject failed:', dbErr.message);
             }
         }
 
         try {
-            const { db } = require('../config/firestore');
-            const { FieldValue } = require('firebase-admin/firestore');
-            await db.collection('programs').doc(program_name.trim()).update({
-                subjects: FieldValue.arrayUnion(subjectObj)
-            });
-        } catch (fsErr) { }
+            const { db, sanitizeDocId } = require('../config/firestore');
+            const resolved = await resolveProgramDoc(db, sanitizeDocId, trimmedProgram);
+            const subjects = Array.isArray(resolved.data.subjects) ? [...resolved.data.subjects] : [];
+            const existingIdx = subjects.findIndex(s =>
+                String(s.subject_name || '').trim().toLowerCase() === trimmedSubject.toLowerCase()
+                && String(s.year_level || '').trim().toLowerCase() === trimmedYear.toLowerCase()
+                && String(s.semester || '').trim().toLowerCase() === resolvedSemester.toLowerCase()
+            );
+            if (existingIdx !== -1) {
+                subjects[existingIdx] = subjectObj;
+            } else {
+                subjects.push(subjectObj);
+            }
+            await resolved.ref.set({
+                name: trimmedProgram,
+                sections: resolved.data.sections || [],
+                subjects
+            }, { merge: true });
+            if (resolved.legacyRef) {
+                await resolved.legacyRef.delete().catch(() => {});
+            }
+            firestoreSaved = true;
+        } catch (fsErr) {
+            lastErr = fsErr;
+            console.error('Firestore create subject failed:', fsErr.message);
+        }
 
-        res.json({ success: true });
+        if (!mysqlSaved && !firestoreSaved) {
+            return res.status(500).json({ error: lastErr?.message || 'Unable to save subject to database' });
+        }
+        res.json({ success: true, subject: subjectObj });
     } catch (err) {
         console.error(err);
         res.status(500).json({ error: err.message });
@@ -954,24 +1256,46 @@ exports.deleteSection = async (req, res) => {
         if (!isText(program_name, 100) || !isText(section_name, 100)) {
             return res.status(400).json({ error: 'Program and section names must be valid text' });
         }
+        const trimmedProgram = program_name.trim();
+        const trimmedSection = section_name.trim();
+        let mysqlSaved = false;
+        let firestoreSaved = false;
+        let lastErr = null;
+
         if (knex.isMySqlAvailable() !== false) {
             try {
                 await knex('program_sections')
-                    .where({ program_name: program_name.trim(), section_name: section_name.trim() })
+                    .where({ program_name: trimmedProgram, section_name: trimmedSection })
                     .del();
+                mysqlSaved = true;
             } catch (dbErr) {
                 knex.setMySqlUnavailable();
+                lastErr = dbErr;
             }
         }
 
         try {
-            const { db } = require('../config/firestore');
-            const { FieldValue } = require('firebase-admin/firestore');
-            await db.collection('programs').doc(program_name.trim()).update({
-                sections: FieldValue.arrayRemove(section_name.trim())
-            });
-        } catch (fsErr) { }
+            const { db, sanitizeDocId } = require('../config/firestore');
+            const resolved = await resolveProgramDoc(db, sanitizeDocId, trimmedProgram);
+            const sections = (Array.isArray(resolved.data.sections) ? resolved.data.sections : [])
+                .filter(sec => String(sec || '').trim() !== trimmedSection);
+            await resolved.ref.set({
+                name: trimmedProgram,
+                sections,
+                subjects: resolved.data.subjects || []
+            }, { merge: true });
+            if (resolved.legacyRef) {
+                await resolved.legacyRef.delete().catch(() => {});
+            }
+            firestoreSaved = true;
+        } catch (fsErr) {
+            lastErr = fsErr;
+            console.error('Firestore delete section failed:', fsErr.message);
+        }
 
+        if (!mysqlSaved && !firestoreSaved) {
+            return res.status(500).json({ error: lastErr?.message || 'Unable to delete section from database' });
+        }
         res.json({ success: true });
     } catch (err) {
         console.error(err);
@@ -983,46 +1307,107 @@ exports.updateSubject = async (req, res) => {
     try {
         const { program_name, old_year_level, old_semester, old_subject_name, year_level, semester, subject_name } = req.body;
 
-        const isBridging = req.body.is_bridging === true || req.body.is_bridging === 1;
+        const isBridging = req.body.is_bridging === true || req.body.is_bridging === 1 || req.body.is_bridging === 'true';
         const { lec, lab, units } = getSubjectHours(req.body);
-        const resolvedSemester = semester || (isBridging ? 'Bridging' : '1st Semester');
-        const resolvedOldSemester = old_semester || (isBridging ? 'Bridging' : '1st Semester');
+        const resolvedSemester = String(semester || (isBridging ? 'Bridging' : '1st Semester')).trim();
+        const resolvedOldSemester = String(old_semester || (isBridging ? 'Bridging' : '1st Semester')).trim();
         if (!isText(program_name, 100) || !isText(old_year_level, 50)
-            || !isValidSemester(resolvedOldSemester) || !isText(old_subject_name, 255)
+            || (!isBridging && !isValidSemester(resolvedOldSemester)) || !isText(old_subject_name, 255)
             || !isText(year_level, 50) || (!isBridging && !isValidSemester(resolvedSemester))
-            || !isText(subject_name, 255) || !isNonNegativeInteger(lec) || !isNonNegativeInteger(lab)
-            || units < 1 || units > 30) {
+            || !isText(subject_name, 255) || !isNonNegativeNumber(lec) || !isNonNegativeNumber(lab)
+            || units < 0.5 || units > 30) {
             return res.status(400).json({ error: 'Subject fields are invalid or exceed their allowed limits' });
         }
+
+        const trimmedProgram = program_name.trim();
+        const trimmedOldYear = old_year_level.trim();
+        const trimmedOldSubject = old_subject_name.trim();
+        const trimmedYear = year_level.trim();
+        const trimmedSubject = subject_name.trim();
+        const updatedSubjectObj = {
+            program_name: trimmedProgram,
+            year_level: trimmedYear,
+            semester: resolvedSemester,
+            subject_name: trimmedSubject,
+            lec_units: lec,
+            lab_units: lab,
+            units,
+            is_bridging: isBridging
+        };
+
+        let mysqlSaved = false;
+        let firestoreSaved = false;
+        let lastErr = null;
+
         if (knex.isMySqlAvailable() !== false) {
             try {
                 await knex('program_subjects')
                     .where({
-                        program_name: program_name.trim(),
-                        year_level: old_year_level.trim(),
+                        program_name: trimmedProgram,
+                        year_level: trimmedOldYear,
                         semester: resolvedOldSemester,
-                        subject_name: old_subject_name.trim()
+                        subject_name: trimmedOldSubject
                     })
-                    .update({ year_level: year_level.trim(), semester: resolvedSemester, subject_name: subject_name.trim(), lec_units: lec, lab_units: lab, units, is_bridging: isBridging });
+                    .update({
+                        year_level: trimmedYear,
+                        semester: resolvedSemester,
+                        subject_name: trimmedSubject,
+                        lec_units: lec,
+                        lab_units: lab,
+                        units,
+                        is_bridging: isBridging
+                    });
+                mysqlSaved = true;
             } catch (err) {
                 knex.setMySqlUnavailable();
+                lastErr = err;
             }
         }
+
         try {
-            const { db } = require('../config/firestore');
-            const progRef = db.collection('programs').doc(program_name.trim());
-            const doc = await progRef.get();
-            if (doc.exists) {
-                const subs = (doc.data().subjects || []).map(s => {
-                    if (s.subject_name === old_subject_name.trim() && s.semester === resolvedOldSemester) {
-                        return { program_name: program_name.trim(), year_level: year_level.trim(), semester: resolvedSemester, subject_name: subject_name.trim(), lec_units: lec, lab_units: lab, units, is_bridging: isBridging };
-                    }
-                    return s;
-                });
-                await progRef.update({ subjects: subs });
+            const { db, sanitizeDocId } = require('../config/firestore');
+            const resolved = await resolveProgramDoc(db, sanitizeDocId, trimmedProgram);
+            const subs = Array.isArray(resolved.data.subjects) ? [...resolved.data.subjects] : [];
+
+            let matchIdx = subs.findIndex(s =>
+                String(s.subject_name || '').trim() === trimmedOldSubject
+                && String(s.year_level || '').trim() === trimmedOldYear
+                && String(s.semester || '').trim() === resolvedOldSemester
+            );
+            if (matchIdx === -1) {
+                matchIdx = subs.findIndex(s =>
+                    String(s.subject_name || '').trim() === trimmedOldSubject
+                    && String(s.semester || '').trim() === resolvedOldSemester
+                );
             }
-        } catch (fsErr) { }
-        res.json({ success: true });
+            if (matchIdx === -1) {
+                matchIdx = subs.findIndex(s => String(s.subject_name || '').trim() === trimmedOldSubject);
+            }
+
+            if (matchIdx !== -1) {
+                subs[matchIdx] = updatedSubjectObj;
+            } else {
+                subs.push(updatedSubjectObj);
+            }
+
+            await resolved.ref.set({
+                name: trimmedProgram,
+                sections: resolved.data.sections || [],
+                subjects: subs
+            }, { merge: true });
+            if (resolved.legacyRef) {
+                await resolved.legacyRef.delete().catch(() => {});
+            }
+            firestoreSaved = true;
+        } catch (fsErr) {
+            lastErr = fsErr;
+            console.error('Firestore update subject failed:', fsErr.message);
+        }
+
+        if (!mysqlSaved && !firestoreSaved) {
+            return res.status(500).json({ error: lastErr?.message || 'Unable to update subject in database' });
+        }
+        res.json({ success: true, subject: updatedSubjectObj });
     } catch (err) {
         console.error(err);
         res.status(500).json({ error: err.message });
@@ -1032,33 +1417,72 @@ exports.updateSubject = async (req, res) => {
 exports.deleteSubject = async (req, res) => {
     try {
         const { program_name, year_level, semester, subject_name } = req.body;
-        const isBridging = req.body.is_bridging === true || req.body.is_bridging === 1;
+        const isBridging = req.body.is_bridging === true || req.body.is_bridging === 1 || req.body.is_bridging === 'true';
+        const resolvedSemester = String(semester || (isBridging ? 'Bridging' : '')).trim();
         if (!isText(program_name, 100) || !isText(year_level, 50)
-            || (!isBridging && !isValidSemester(semester)) || !isText(subject_name, 255)) {
+            || (!isBridging && !isValidSemester(resolvedSemester)) || !isText(subject_name, 255)) {
             return res.status(400).json({ error: 'Subject fields are invalid or exceed their allowed limits' });
         }
+
+        const trimmedProgram = program_name.trim();
+        const trimmedYear = year_level.trim();
+        const trimmedSubject = subject_name.trim();
+
+        let mysqlSaved = false;
+        let firestoreSaved = false;
+        let lastErr = null;
+
         if (knex.isMySqlAvailable() !== false) {
             try {
                 await knex('program_subjects').where({
-                    program_name: program_name.trim(),
-                    year_level: year_level.trim(),
-                    semester: semester,
-                    is_bridging: isBridging,
-                    subject_name: subject_name.trim()
+                    program_name: trimmedProgram,
+                    year_level: trimmedYear,
+                    semester: resolvedSemester,
+                    subject_name: trimmedSubject
                 }).del();
+                mysqlSaved = true;
             } catch (err) {
                 knex.setMySqlUnavailable();
+                lastErr = err;
             }
         }
+
         try {
-            const { db } = require('../config/firestore');
-            const progRef = db.collection('programs').doc(program_name.trim());
-            const doc = await progRef.get();
-            if (doc.exists) {
-                const subs = (doc.data().subjects || []).filter(s => s.subject_name !== subject_name.trim());
-                await progRef.update({ subjects: subs });
+            const { db, sanitizeDocId } = require('../config/firestore');
+            const resolved = await resolveProgramDoc(db, sanitizeDocId, trimmedProgram);
+            const originalSubs = Array.isArray(resolved.data.subjects) ? [...resolved.data.subjects] : [];
+            let removed = false;
+            const subs = originalSubs.filter(s => {
+                const exactMatch = String(s.subject_name || '').trim() === trimmedSubject
+                    && String(s.year_level || '').trim() === trimmedYear
+                    && (!resolvedSemester || String(s.semester || '').trim() === resolvedSemester);
+                if (exactMatch && !removed) {
+                    removed = true;
+                    return false;
+                }
+                return true;
+            });
+            const finalSubs = removed
+                ? subs
+                : originalSubs.filter(s => String(s.subject_name || '').trim() !== trimmedSubject);
+
+            await resolved.ref.set({
+                name: trimmedProgram,
+                sections: resolved.data.sections || [],
+                subjects: finalSubs
+            }, { merge: true });
+            if (resolved.legacyRef) {
+                await resolved.legacyRef.delete().catch(() => {});
             }
-        } catch (fsErr) { }
+            firestoreSaved = true;
+        } catch (fsErr) {
+            lastErr = fsErr;
+            console.error('Firestore delete subject failed:', fsErr.message);
+        }
+
+        if (!mysqlSaved && !firestoreSaved) {
+            return res.status(500).json({ error: lastErr?.message || 'Unable to delete subject from database' });
+        }
         res.json({ success: true });
     } catch (err) {
         console.error(err);

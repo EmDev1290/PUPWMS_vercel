@@ -164,7 +164,7 @@
                             <option value="">All Semesters</option>
                         </select>
                     </div>
-                    <input type="text" placeholder="Search subjects..." class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-orange-500" />
+                    <input id="resource-subject-search" oninput="renderProgramResources()" type="text" placeholder="Search subjects..." class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-orange-500" />
                     <div id="resource-subject-list" class="flex flex-col gap-3 max-h-[520px] overflow-y-auto pr-2 custom-scrollbar"></div>
                 </div>
 
@@ -216,7 +216,7 @@
     </div>
 
     <script src="../JS/tempDatabase.js"></script>
-    <script src="../JS/app.common.js?v=20261203-guide-img"></script>
-    <script src="../JS/app.page-program-resources.js?v=20261012_1"></script>
+    <script src="../JS/app.common.js?v=20261204-prog-res"></script>
+    <script src="../JS/app.page-program-resources.js?v=20261204-prog-res"></script>
 </body>
 </html>

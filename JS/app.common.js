@@ -857,7 +857,8 @@ async function loadSavedState() {
 
     try {
         const response = await fetch('/api/initial-state', {
-            headers: getAuthHeaders()
+            headers: getAuthHeaders(),
+            cache: 'no-store'
         });
         if (response.ok) {
             const data = await response.json();
@@ -1263,46 +1264,129 @@ async function deleteFacultyFromAPI(facultyId) {
     return response.json();
 }
 
-async function createSectionAPI(programName, sectionName) {
-    const response = await fetch('/api/sections', {
-        method: 'POST', headers: getAuthHeaders(),
-        body: JSON.stringify({ program_name: programName, section_name: sectionName })
+window._pendingResourceWrites = window._pendingResourceWrites || 0;
+
+async function parseApiErrorMessage(response, fallback) {
+    try {
+        const text = await response.text();
+        if (!text) return fallback;
+        try {
+            const parsed = JSON.parse(text);
+            return parsed.error || parsed.message || fallback;
+        } catch (_) {
+            return text;
+        }
+    } catch (_) {
+        return fallback;
+    }
+}
+
+function syncProgramBridgingSubjects(program) {
+    if (!program) return;
+    const bridging = [];
+    Object.values(program.subjects || {}).forEach(yearObj => {
+        Object.values(yearObj || {}).forEach(semArr => {
+            (Array.isArray(semArr) ? semArr : []).forEach(sub => {
+                if (sub && sub.is_bridging) bridging.push(sub);
+            });
+        });
     });
-    if (!response.ok) throw new Error(await response.text() || 'Failed to add section');
-    return response.json();
+    program.bridgingSubjects = bridging;
+}
+
+async function createProgramAPI(name) {
+    window._pendingResourceWrites++;
+    try {
+        const response = await fetch('/api/programs', {
+            method: 'POST', headers: getAuthHeaders(),
+            body: JSON.stringify({ name })
+        });
+        if (!response.ok) throw new Error(await parseApiErrorMessage(response, 'Failed to add program'));
+        return response.json();
+    } finally {
+        window._pendingResourceWrites = Math.max(0, window._pendingResourceWrites - 1);
+    }
+}
+
+async function renameProgramAPI(oldName, newName) {
+    window._pendingResourceWrites++;
+    try {
+        const response = await fetch('/api/programs/rename', {
+            method: 'PATCH', headers: getAuthHeaders(),
+            body: JSON.stringify({ old_name: oldName, new_name: newName })
+        });
+        if (!response.ok) throw new Error(await parseApiErrorMessage(response, 'Failed to rename program'));
+        return response.json();
+    } finally {
+        window._pendingResourceWrites = Math.max(0, window._pendingResourceWrites - 1);
+    }
+}
+
+async function createSectionAPI(programName, sectionName) {
+    window._pendingResourceWrites++;
+    try {
+        const response = await fetch('/api/sections', {
+            method: 'POST', headers: getAuthHeaders(),
+            body: JSON.stringify({ program_name: programName, section_name: sectionName })
+        });
+        if (!response.ok) throw new Error(await parseApiErrorMessage(response, 'Failed to add section'));
+        return response.json();
+    } finally {
+        window._pendingResourceWrites = Math.max(0, window._pendingResourceWrites - 1);
+    }
 }
 
 async function deleteSectionAPI(programName, sectionName) {
-    const response = await fetch('/api/sections', {
-        method: 'DELETE', headers: getAuthHeaders(),
-        body: JSON.stringify({ program_name: programName, section_name: sectionName })
-    });
-    if (!response.ok) throw new Error(await response.text() || 'Failed to delete section');
-    return response.json();
+    window._pendingResourceWrites++;
+    try {
+        const response = await fetch('/api/sections', {
+            method: 'DELETE', headers: getAuthHeaders(),
+            body: JSON.stringify({ program_name: programName, section_name: sectionName })
+        });
+        if (!response.ok) throw new Error(await parseApiErrorMessage(response, 'Failed to delete section'));
+        return response.json();
+    } finally {
+        window._pendingResourceWrites = Math.max(0, window._pendingResourceWrites - 1);
+    }
 }
 
 async function createSubjectAPI(payload) {
-    const response = await fetch('/api/subjects', {
-        method: 'POST', headers: getAuthHeaders(), body: JSON.stringify(payload)
-    });
-    if (!response.ok) throw new Error(await response.text() || 'Failed to add subject');
-    return response.json();
+    window._pendingResourceWrites++;
+    try {
+        const response = await fetch('/api/subjects', {
+            method: 'POST', headers: getAuthHeaders(), body: JSON.stringify(payload)
+        });
+        if (!response.ok) throw new Error(await parseApiErrorMessage(response, 'Failed to add subject'));
+        return response.json();
+    } finally {
+        window._pendingResourceWrites = Math.max(0, window._pendingResourceWrites - 1);
+    }
 }
 
 async function updateSubjectAPI(payload) {
-    const response = await fetch('/api/subjects', {
-        method: 'PATCH', headers: getAuthHeaders(), body: JSON.stringify(payload)
-    });
-    if (!response.ok) throw new Error(await response.text() || 'Failed to update subject');
-    return response.json();
+    window._pendingResourceWrites++;
+    try {
+        const response = await fetch('/api/subjects', {
+            method: 'PATCH', headers: getAuthHeaders(), body: JSON.stringify(payload)
+        });
+        if (!response.ok) throw new Error(await parseApiErrorMessage(response, 'Failed to update subject'));
+        return response.json();
+    } finally {
+        window._pendingResourceWrites = Math.max(0, window._pendingResourceWrites - 1);
+    }
 }
 
 async function deleteSubjectAPI(payload) {
-    const response = await fetch('/api/subjects', {
-        method: 'DELETE', headers: getAuthHeaders(), body: JSON.stringify(payload)
-    });
-    if (!response.ok) throw new Error(await response.text() || 'Failed to delete subject');
-    return response.json();
+    window._pendingResourceWrites++;
+    try {
+        const response = await fetch('/api/subjects', {
+            method: 'DELETE', headers: getAuthHeaders(), body: JSON.stringify(payload)
+        });
+        if (!response.ok) throw new Error(await parseApiErrorMessage(response, 'Failed to delete subject'));
+        return response.json();
+    } finally {
+        window._pendingResourceWrites = Math.max(0, window._pendingResourceWrites - 1);
+    }
 }
 
 window._inFlightApprovalIds = window._inFlightApprovalIds || new Set();
@@ -1395,6 +1479,7 @@ async function updateApprovalStatusOnServer(itemId, status) {
 
 function rerenderActivePageViews() {
     try {
+        if (typeof populateSyDropdown === 'function') populateSyDropdown();
         if (typeof renderFacultyStatusPage === 'function') renderFacultyStatusPage();
         if (typeof renderDashboard === 'function') renderDashboard();
         if (typeof renderProgramResources === 'function') renderProgramResources();
@@ -1410,11 +1495,13 @@ function rerenderActivePageViews() {
 }
 
 async function refreshLivePageData() {
-    if (window._liveStateRefreshInProgress) return;
+    if (window._liveStateRefreshInProgress || (window._pendingResourceWrites || 0) > 0) return;
     window._liveStateRefreshInProgress = true;
     try {
         await loadSavedState();
-        rerenderActivePageViews();
+        if ((window._pendingResourceWrites || 0) === 0) {
+            rerenderActivePageViews();
+        }
     } catch (err) {
         console.warn('Live state refresh warning:', err);
     } finally {
@@ -1741,7 +1828,10 @@ async function applySingleApprovalItem(item) {
     } else if (item.type === 'section_add') {
         await createSectionAPI(item.payload.programName, item.payload.sectionName);
         const program = State.db.programs[item.payload.programName];
-        if (program && !program.sections.includes(item.payload.sectionName)) program.sections.push(item.payload.sectionName);
+        if (program) {
+            if (!Array.isArray(program.sections)) program.sections = [];
+            if (!program.sections.includes(item.payload.sectionName)) program.sections.push(item.payload.sectionName);
+        }
     } else if (item.type === 'section_delete') {
         await deleteSectionAPI(item.payload.programName, item.payload.sectionName);
         const program = State.db.programs[item.payload.programName];
@@ -1753,7 +1843,17 @@ async function applySingleApprovalItem(item) {
             if (!program.subjects) program.subjects = {};
             if (!program.subjects[item.payload.yearLevel]) program.subjects[item.payload.yearLevel] = {};
             if (!program.subjects[item.payload.yearLevel][item.payload.semester]) program.subjects[item.payload.yearLevel][item.payload.semester] = [];
-            program.subjects[item.payload.yearLevel][item.payload.semester].push({ name: item.payload.subjectName, units: item.payload.units });
+            const apiP = item.payload.apiPayload || {};
+            const lecUnits = Number(item.payload.lec_units ?? apiP.lec_units ?? item.payload.units) || 0;
+            const labUnits = Number(item.payload.lab_units ?? apiP.lab_units ?? 0) || 0;
+            const totalUnits = (lecUnits + labUnits) > 0 ? (lecUnits + labUnits) : (Number(item.payload.units ?? apiP.units) || 0);
+            const isBridging = Boolean(item.payload.is_bridging ?? apiP.is_bridging);
+            const targetArr = program.subjects[item.payload.yearLevel][item.payload.semester];
+            const existingIdx = targetArr.findIndex(s => s.name === item.payload.subjectName);
+            const nextSub = { name: item.payload.subjectName, lec_units: lecUnits, lab_units: labUnits, units: totalUnits, is_bridging: isBridging };
+            if (existingIdx !== -1) targetArr[existingIdx] = nextSub;
+            else targetArr.push(nextSub);
+            syncProgramBridgingSubjects(program);
         }
     } else if (item.type === 'subject_edit') {
         await updateSubjectAPI(item.payload.apiPayload);
@@ -1762,11 +1862,26 @@ async function applySingleApprovalItem(item) {
         const subject = oldSubjects?.find(entry => entry.name === item.payload.oldSubjectName);
         if (subject && oldSubjects) {
             oldSubjects.splice(oldSubjects.indexOf(subject), 1);
+            if (oldSubjects.length === 0) delete program.subjects[item.payload.oldYearLevel][item.payload.oldSemester];
+            if (Object.keys(program.subjects[item.payload.oldYearLevel] || {}).length === 0) delete program.subjects[item.payload.oldYearLevel];
         }
         if (program) {
+            if (!program.subjects) program.subjects = {};
             if (!program.subjects[item.payload.yearLevel]) program.subjects[item.payload.yearLevel] = {};
             if (!program.subjects[item.payload.yearLevel][item.payload.semester]) program.subjects[item.payload.yearLevel][item.payload.semester] = [];
-            program.subjects[item.payload.yearLevel][item.payload.semester].push({ name: item.payload.subjectName, units: item.payload.units });
+            const apiP = item.payload.apiPayload || {};
+            const lecUnits = Number(item.payload.lec_units ?? apiP.lec_units ?? item.payload.units) || 0;
+            const labUnits = Number(item.payload.lab_units ?? apiP.lab_units ?? 0) || 0;
+            const totalUnits = (lecUnits + labUnits) > 0 ? (lecUnits + labUnits) : (Number(item.payload.units ?? apiP.units) || 0);
+            const isBridging = Boolean(item.payload.is_bridging ?? apiP.is_bridging);
+            program.subjects[item.payload.yearLevel][item.payload.semester].push({
+                name: item.payload.subjectName,
+                lec_units: lecUnits,
+                lab_units: labUnits,
+                units: totalUnits,
+                is_bridging: isBridging
+            });
+            syncProgramBridgingSubjects(program);
         }
     } else if (item.type === 'subject_delete') {
         await deleteSubjectAPI(item.payload.apiPayload);
@@ -1775,6 +1890,9 @@ async function applySingleApprovalItem(item) {
         if (subjects) {
             const subjectIndex = subjects.findIndex(entry => entry.name === item.payload.subjectName);
             if (subjectIndex !== -1) subjects.splice(subjectIndex, 1);
+            if (subjects.length === 0) delete program.subjects[item.payload.yearLevel][item.payload.semester];
+            if (Object.keys(program.subjects[item.payload.yearLevel] || {}).length === 0) delete program.subjects[item.payload.yearLevel];
+            syncProgramBridgingSubjects(program);
         }
     } else if (item.type === 'room_add') {
         const response = await fetch('/api/rooms', {
@@ -2440,15 +2558,28 @@ function renderProgramResources() {
 
     const yearSelect = document.getElementById('resource-year-select');
     const semesterSelect = document.getElementById('resource-semester-select');
-    const yearKeys = Object.keys(program.subjects || {});
+    const yearKeys = Object.keys(program.subjects || {}).sort();
+    if (State.resourceYearLevel && !yearKeys.includes(State.resourceYearLevel)) {
+        State.resourceYearLevel = '';
+    }
     if (yearSelect) {
-        yearSelect.innerHTML = `<option value="">All Years</option>` + yearKeys.map(yk => `<option value="${yk}">${yk}</option>`).join('');
+        yearSelect.innerHTML = `<option value="">All Years</option>` + yearKeys.map(yk => `<option value="${escapeHtml(yk)}">${escapeHtml(yk)}</option>`).join('');
         yearSelect.value = State.resourceYearLevel || '';
     }
-    const selectedYear = State.resourceYearLevel || yearKeys[0] || '';
-    const semesterKeys = selectedYear && program.subjects[selectedYear] ? Object.keys(program.subjects[selectedYear]) : [];
+    const semesterSet = new Set();
+    if (State.resourceYearLevel && program.subjects?.[State.resourceYearLevel]) {
+        Object.keys(program.subjects[State.resourceYearLevel]).forEach(sk => semesterSet.add(sk));
+    } else {
+        yearKeys.forEach(yk => {
+            Object.keys(program.subjects?.[yk] || {}).forEach(sk => semesterSet.add(sk));
+        });
+    }
+    const semesterKeys = Array.from(semesterSet);
+    if (State.resourceSemester && !semesterKeys.includes(State.resourceSemester)) {
+        State.resourceSemester = '';
+    }
     if (semesterSelect) {
-        semesterSelect.innerHTML = `<option value="">All Semesters</option>` + semesterKeys.map(sk => `<option value="${sk}">${sk}</option>`).join('');
+        semesterSelect.innerHTML = `<option value="">All Semesters</option>` + semesterKeys.map(sk => `<option value="${escapeHtml(sk)}">${escapeHtml(sk)}</option>`).join('');
         semesterSelect.value = State.resourceSemester || '';
     }
 
@@ -2558,18 +2689,47 @@ function renderProgramResources() {
     const subjectList = document.getElementById('resource-subject-list');
     if (subjectList) {
         subjectList.innerHTML = '';
+        const subjectSearchInput = document.getElementById('resource-subject-search');
+        const subjectQuery = (subjectSearchInput?.value || '').trim().toLowerCase();
+        let totalSubjectCount = 0;
+        let visibleSubjectCount = 0;
+
         if (program.subjects && Object.keys(program.subjects).length > 0) {
+            Object.values(program.subjects).forEach(yearObj => {
+                Object.values(yearObj || {}).forEach(semArr => {
+                    if (Array.isArray(semArr)) totalSubjectCount += semArr.length;
+                });
+            });
+
             const yearsToRender = State.resourceYearLevel ? [State.resourceYearLevel] : Object.keys(program.subjects).sort();
             yearsToRender.forEach(yearKey => {
                 if (!program.subjects[yearKey]) return;
-                const yearSection = document.createElement('div'); yearSection.className = 'mb-4 space-y-2';
+                const yearSection = document.createElement('div');
+                yearSection.className = 'mb-4 space-y-2';
                 yearSection.innerHTML = `<h4 class="text-xs font-bold text-red-900 tracking-wider uppercase border-b pb-1 mb-2">${escapeHtml(yearKey)} Hierarchy</h4>`;
+                let yearHasMatches = false;
+
                 const semKeys = State.resourceSemester ? [State.resourceSemester] : Object.keys(program.subjects[yearKey] || {});
                 semKeys.forEach(semKey => {
-                    if (!program.subjects[yearKey][semKey]) return;
-                    const semContainer = document.createElement('div'); semContainer.className = 'pl-2 space-y-1.5';
+                    const semSubjects = Array.isArray(program.subjects[yearKey][semKey]) ? program.subjects[yearKey][semKey] : [];
+                    if (!semSubjects.length) return;
+
+                    const matchingSubjects = semSubjects.filter(sub => {
+                        if (!subjectQuery) return true;
+                        const nameMatch = String(sub.name || '').toLowerCase().includes(subjectQuery);
+                        const yearMatch = String(yearKey || '').toLowerCase().includes(subjectQuery);
+                        const semMatch = String(semKey || '').toLowerCase().includes(subjectQuery);
+                        const bridgingMatch = Boolean(sub.is_bridging) && 'bridging'.includes(subjectQuery);
+                        return nameMatch || yearMatch || semMatch || bridgingMatch;
+                    });
+                    if (!matchingSubjects.length) return;
+
+                    yearHasMatches = true;
+                    const semContainer = document.createElement('div');
+                    semContainer.className = 'pl-2 space-y-1.5';
                     semContainer.innerHTML = `<div class="text-[10px] font-semibold text-slate-400 uppercase tracking-wide mt-1">${escapeHtml(semKey)}</div>`;
-                    program.subjects[yearKey][semKey].forEach(sub => {
+                    matchingSubjects.forEach(sub => {
+                        visibleSubjectCount++;
                         const hours = getSubjectHourParts(sub);
                         const isBridging = Boolean(sub.is_bridging) || (typeof getSubjectBridgingStatus === 'function' && getSubjectBridgingStatus(State.activeProgram, sub.name));
                         const bridgingBadge = isBridging ? '<span class="bg-orange-100 text-orange-800 border border-orange-300 text-[10px] px-1.5 py-0.5 rounded mr-2 uppercase font-black tracking-wider">BRIDGING</span>' : '';
@@ -2591,27 +2751,43 @@ function renderProgramResources() {
                         const deleteButton = subRow.querySelector('.subject-delete-button');
                         editButton?.addEventListener('click', event => {
                             event.stopPropagation();
-                            editSubject(State.activeProgram || '', yearKey, semKey, sub.name, sub.units, isBridging);
+                            editSubject(State.activeProgram || '', yearKey, semKey, sub.name, hours.units, isBridging);
                         });
                         deleteButton?.addEventListener('click', event => {
                             event.stopPropagation();
                             deleteSubjectWithVerification(State.activeProgram || '', yearKey, semKey, sub.name, isBridging);
                         });
                         subRow.onclick = () => {
-                            editSubject((State.activeProgram || ''), yearKey, semKey, sub.name, sub.units, isBridging);
+                            editSubject((State.activeProgram || ''), yearKey, semKey, sub.name, hours.units, isBridging);
                         };
                         subRow.onkeydown = (event) => {
                             if (event.key === 'Enter' || event.key === ' ') {
                                 event.preventDefault();
-                                editSubject((State.activeProgram || ''), yearKey, semKey, sub.name, sub.units, isBridging);
+                                editSubject((State.activeProgram || ''), yearKey, semKey, sub.name, hours.units, isBridging);
                             }
                         };
                         semContainer.appendChild(subRow);
                     });
                     yearSection.appendChild(semContainer);
                 });
-                subjectList.appendChild(yearSection);
+                if (yearHasMatches) {
+                    subjectList.appendChild(yearSection);
+                }
             });
+        }
+
+        if (subjectCountEl) {
+            if (visibleSubjectCount !== totalSubjectCount && (subjectQuery || State.resourceYearLevel || State.resourceSemester)) {
+                subjectCountEl.innerText = `${visibleSubjectCount} / ${totalSubjectCount}`;
+            } else {
+                subjectCountEl.innerText = totalSubjectCount;
+            }
+        }
+
+        if (visibleSubjectCount === 0) {
+            subjectList.innerHTML = totalSubjectCount === 0
+                ? '<div class="text-gray-400 italic text-xs p-4 text-center">No subjects mapped for this program yet.</div>'
+                : '<div class="text-gray-400 italic text-xs p-4 text-center">No matching subjects found for the current filter/search.</div>';
         }
     }
 
@@ -2621,7 +2797,7 @@ function renderProgramResources() {
         sectionList.innerHTML = (program.sections || []).map(section => `
             <div class="rounded-3xl bg-slate-50 p-4 flex items-center justify-between">
                 <span class="text-xs font-medium text-slate-800">${escapeHtml(section)}</span>
-                <button type="button" data-delete-section="${escapeHtml(section)}" class="text-slate-400 hover:text-red-500" title="Remove section"><i data-lucide="trash" class="w-4 h-4"></i></button>
+                <button type="button" data-delete-section="${escapeHtml(section)}" class="text-slate-400 hover:text-red-500 p-1 rounded-lg hover:bg-red-50 transition" title="Remove section"><i data-lucide="trash" class="w-4 h-4"></i></button>
             </div>
         `).join('') || '<div class="text-gray-500 italic text-xs p-4">No active sections mapped yet.</div>';
         sectionList.querySelectorAll('[data-delete-section]').forEach(button => {
@@ -2630,6 +2806,10 @@ function renderProgramResources() {
                 deleteSectionWithVerification(State.activeProgram, button.dataset.deleteSection);
             });
         });
+    }
+
+    if (typeof lucide !== 'undefined' && typeof lucide.createIcons === 'function') {
+        lucide.createIcons();
     }
 }
 
@@ -3856,6 +4036,10 @@ function getProgramPalette(programName) {
 }
 
 function openAddProgramModal() {
+    if (!isAcademicHeadUser()) {
+        showBanner('Only Academic Head users can add new programs.', 'error');
+        return;
+    }
     openModal({
         title: 'Add Active Program',
         submitLabel: 'Add Program',
@@ -3872,7 +4056,7 @@ function openAddProgramModal() {
                 </div>
             </div>
         `,
-        onSubmit: () => {
+        onSubmit: async () => {
             const name = document.getElementById('modal-program-name')?.value.trim();
             const code = document.getElementById('modal-program-code')?.value.trim();
             if (!name) {
@@ -3884,7 +4068,17 @@ function openAddProgramModal() {
                 showBanner('Program already exists.', 'error');
                 return;
             }
-            State.db.programs[programKey] = { profs: [], sections: [], subjects: {} };
+            const submitBtn = document.getElementById('global-modal-submit');
+            if (submitBtn) submitBtn.disabled = true;
+            try {
+                await createProgramAPI(programKey);
+            } catch (error) {
+                console.error('Unable to add program:', error);
+                showBanner(`Unable to add program: ${error.message}`, 'error');
+                if (submitBtn) submitBtn.disabled = false;
+                return;
+            }
+            State.db.programs[programKey] = { profs: [], sections: [], subjects: {}, bridgingSubjects: [] };
             State.activeProgram = programKey;
             persistState();
             renderPageSections();
@@ -3899,6 +4093,10 @@ function openEditActiveProgramModal() {
         showBanner('No active program is selected to rename.', 'error');
         return;
     }
+    if (!isAcademicHeadUser()) {
+        showBanner('Only Academic Head users can rename programs.', 'error');
+        return;
+    }
     openModal({
         title: 'Rename Active Program',
         submitLabel: 'Save Changes',
@@ -3906,11 +4104,11 @@ function openEditActiveProgramModal() {
             <div class="space-y-4">
                 <div>
                     <label class="block text-sm font-medium text-slate-700 mb-2">Current Name</label>
-                    <input id="modal-edit-program-name" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]" value="${State.activeProgram}" />
+                    <input id="modal-edit-program-name" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]" value="${escapeHtml(State.activeProgram)}" />
                 </div>
             </div>
         `,
-        onSubmit: () => {
+        onSubmit: async () => {
             const newName = document.getElementById('modal-edit-program-name')?.value.trim();
             if (!newName) {
                 showBanner('Please enter a new program name.', 'error');
@@ -3925,11 +4123,26 @@ function openEditActiveProgramModal() {
                 showBanner('A program with that name already exists.', 'error');
                 return;
             }
+            const submitBtn = document.getElementById('global-modal-submit');
+            if (submitBtn) submitBtn.disabled = true;
+            try {
+                await renameProgramAPI(oldName, newName);
+            } catch (error) {
+                console.error('Unable to rename program:', error);
+                showBanner(`Unable to rename program: ${error.message}`, 'error');
+                if (submitBtn) submitBtn.disabled = false;
+                return;
+            }
             const programData = State.db.programs[oldName];
             delete State.db.programs[oldName];
             State.db.programs[newName] = programData;
             facultyRegistry.forEach(f => {
-                if (f.program === oldName) f.program = newName;
+                if (f.program) {
+                    const parts = String(f.program).split(',').map(p => p.trim());
+                    if (parts.includes(oldName)) {
+                        f.program = parts.map(p => (p === oldName ? newName : p)).join(', ');
+                    }
+                }
             });
             State.db.loads.forEach(load => {
                 if (load.program === oldName) load.program = newName;
@@ -3949,8 +4162,8 @@ function openAddSectionModal() {
         return;
     }
     openModal({
-        title: 'Add Section',
-        submitLabel: 'Add Section',
+        title: isAcademicHeadUser() ? 'Add Section' : 'Request New Section',
+        submitLabel: isAcademicHeadUser() ? 'Add Section' : 'Submit Request',
         body: `
             <div class="space-y-4">
                 <div>
@@ -3960,7 +4173,7 @@ function openAddSectionModal() {
                 <div>
                     <label class="block text-sm font-medium text-slate-700 mb-2">Program</label>
                     <select id="modal-section-program" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]">
-                        ${Object.keys(State.db.programs || {}).sort().map(program => `<option value="${program}" ${program === State.activeProgram ? 'selected' : ''}>${program}</option>`).join('')}
+                        ${Object.keys(State.db.programs || {}).sort().map(program => `<option value="${escapeHtml(program)}" ${program === State.activeProgram ? 'selected' : ''}>${escapeHtml(program)}</option>`).join('')}
                     </select>
                 </div>
             </div>
@@ -3977,38 +4190,46 @@ function openAddSectionModal() {
                 showBanner('Program not found.', 'error');
                 return;
             }
-            if (!program.sections) program.sections = [];
-            if (program.sections.includes(sectionName)) {
+            if (!Array.isArray(program.sections)) program.sections = [];
+            if (program.sections.some(s => String(s).trim().toLowerCase() === sectionName.toLowerCase())) {
                 showBanner('Section already exists.', 'error');
                 return;
             }
             if (!isAcademicHeadUser()) {
-                queueApprovalAction('section_add', { programName, sectionName });
+                const queued = queueApprovalAction('section_add', { programName, sectionName });
+                if (!queued) return;
                 closeModal();
                 showBanner(`Adding section ${sectionName} is pending Academic Head approval.`, 'info');
                 return;
             }
+            const submitBtn = document.getElementById('global-modal-submit');
+            if (submitBtn) submitBtn.disabled = true;
             try {
                 await createSectionAPI(programName, sectionName);
             } catch (error) {
                 console.error('Unable to add section:', error);
-                showBanner('Unable to add section.', 'error');
+                showBanner(`Unable to add section: ${error.message}`, 'error');
+                if (submitBtn) submitBtn.disabled = false;
                 return;
             }
             program.sections.push(sectionName);
+            if (programName !== State.activeProgram) {
+                State.activeProgram = programName;
+            }
             persistState();
             renderPageSections();
             closeModal();
-            showBanner(`Added section “${sectionName}”.`, 'success');
+            showBanner(`Added section “${sectionName}” to ${programName}.`, 'success');
         }
     });
 }
 
 function updateSubjectTotalHours(prefix) {
-    const lecture = Math.max(0, Math.floor(Number(document.getElementById(`${prefix}-lec`)?.value) || 0));
-    const lab = Math.max(0, Math.floor(Number(document.getElementById(`${prefix}-lab`)?.value) || 0));
+    const lecture = Math.max(0, Number(document.getElementById(`${prefix}-lec`)?.value) || 0);
+    const lab = Math.max(0, Number(document.getElementById(`${prefix}-lab`)?.value) || 0);
+    const total = Math.round((lecture + lab) * 100) / 100;
     const totalInput = document.getElementById(`${prefix}-units`);
-    if (totalInput) totalInput.value = lecture + lab;
+    if (totalInput) totalInput.value = total;
 }
 
 function updateBridgingSubjectFields(prefix) {
@@ -4020,9 +4241,17 @@ function openAddSubjectModal() {
         showBanner('Select or add an active program first.', 'error');
         return;
     }
+    const defaultYear = State.resourceYearLevel || '1st Year';
+    const yearOptionsList = ['1st Year', '2nd Year', '3rd Year', '4th Year'];
+    if (defaultYear && !yearOptionsList.includes(defaultYear)) yearOptionsList.push(defaultYear);
+
+    const defaultSemester = State.resourceSemester || '1st Semester';
+    const semOptionsList = ['1st Semester', '2nd Semester', 'Summer Term'];
+    if (defaultSemester && !semOptionsList.includes(defaultSemester)) semOptionsList.push(defaultSemester);
+
     openModal({
-        title: 'Add Subject',
-        submitLabel: 'Add Subject',
+        title: isAcademicHeadUser() ? 'Add Subject' : 'Request New Subject',
+        submitLabel: isAcademicHeadUser() ? 'Add Subject' : 'Submit Request',
         body: `
             <div class="space-y-4">
                 <div>
@@ -4039,11 +4268,11 @@ function openAddSubjectModal() {
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <div>
                         <label class="block text-sm font-medium text-slate-700 mb-2">Lecture Hours</label>
-                        <input id="modal-subject-lec" type="number" min="0" step="1" value="3" oninput="updateSubjectTotalHours('modal-subject')" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]" />
+                        <input id="modal-subject-lec" type="number" min="0" max="30" step="0.5" value="3" oninput="updateSubjectTotalHours('modal-subject')" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]" />
                     </div>
                     <div>
                         <label class="block text-sm font-medium text-slate-700 mb-2">Lab Hours</label>
-                        <input id="modal-subject-lab" type="number" min="0" step="1" value="0" oninput="updateSubjectTotalHours('modal-subject')" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]" />
+                        <input id="modal-subject-lab" type="number" min="0" max="30" step="0.5" value="0" oninput="updateSubjectTotalHours('modal-subject')" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]" />
                     </div>
                     <div>
                         <label class="block text-sm font-medium text-slate-700 mb-2">Total Hours</label>
@@ -4054,51 +4283,51 @@ function openAddSubjectModal() {
                     <div>
                         <label class="block text-sm font-medium text-slate-700 mb-2">Year Level</label>
                         <select id="modal-subject-year" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]">
-                            <option value="1st Year">1st Year</option>
-                            <option value="2nd Year">2nd Year</option>
-                            <option value="3rd Year">3rd Year</option>
-                            <option value="4th Year">4th Year</option>
+                            ${yearOptionsList.map(y => `<option value="${escapeHtml(y)}" ${y === defaultYear ? 'selected' : ''}>${escapeHtml(y)}</option>`).join('')}
                         </select>
                     </div>
-                </div>
-                <div id="modal-subject-semester-field">
-                    <div>
+                    <div id="modal-subject-semester-field">
                         <label class="block text-sm font-medium text-slate-700 mb-2">Semester</label>
                         <select id="modal-subject-semester" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]">
-                            <option>1st Semester</option>
-                            <option>2nd Semester</option>
-                            <option>Summer Term</option>
+                            ${semOptionsList.map(s => `<option value="${escapeHtml(s)}" ${s === defaultSemester ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
                         </select>
                     </div>
                 </div>
                 <div>
                     <label class="block text-sm font-medium text-slate-700 mb-2">Program</label>
                     <select id="modal-subject-program" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]">
-                        ${Object.keys(State.db.programs || {}).sort().map(program => `<option value="${program}" ${program === State.activeProgram ? 'selected' : ''}>${program}</option>`).join('')}
+                        ${Object.keys(State.db.programs || {}).sort().map(program => `<option value="${escapeHtml(program)}" ${program === State.activeProgram ? 'selected' : ''}>${escapeHtml(program)}</option>`).join('')}
                     </select>
                 </div>
             </div>
         `,
         onSubmit: async () => {
             const subjectName = document.getElementById('modal-subject-name')?.value.trim();
-            const lec = Math.max(0, Math.floor(Number(document.getElementById('modal-subject-lec')?.value) || 0));
-            const lab = Math.max(0, Math.floor(Number(document.getElementById('modal-subject-lab')?.value) || 0));
-            const units = lec + lab;
+            const lec = Math.max(0, Math.round((Number(document.getElementById('modal-subject-lec')?.value) || 0) * 100) / 100);
+            const lab = Math.max(0, Math.round((Number(document.getElementById('modal-subject-lab')?.value) || 0) * 100) / 100);
+            const units = Math.round((lec + lab) * 100) / 100;
             const yearLevel = document.getElementById('modal-subject-year')?.value.trim() || '1st Year';
             const isBridging = document.getElementById('modal-subject-type')?.value === 'bridging';
-            const semester = document.getElementById('modal-subject-semester')?.value;
+            const semester = document.getElementById('modal-subject-semester')?.value || '1st Semester';
             const programName = document.getElementById('modal-subject-program')?.value;
             if (!subjectName) {
                 showBanner('Please enter the new subject title.', 'error');
                 return;
             }
-            if (units < 1 || units > 30) {
-                showBanner('Lecture and lab hours must add up to between 1 and 30 hours.', 'error');
+            if (units < 0.5 || units > 30) {
+                showBanner('Lecture and lab hours must add up to between 0.5 and 30 hours.', 'error');
                 return;
             }
             const program = State.db.programs[programName];
             if (!program) {
                 showBanner('Program not found.', 'error');
+                return;
+            }
+            const existingSame = (program.subjects?.[yearLevel]?.[semester] || []).find(
+                s => String(s.name || '').trim().toLowerCase() === subjectName.toLowerCase()
+            );
+            if (existingSame) {
+                showBanner(`Subject “${subjectName}” already exists under ${yearLevel} · ${semester}. Click it to edit its Lec/Lab hours.`, 'error');
                 return;
             }
             const apiPayload = {
@@ -4112,16 +4341,20 @@ function openAddSubjectModal() {
                 units
             };
             if (!isAcademicHeadUser()) {
-                queueApprovalAction('subject_add', { programName, yearLevel, semester, subjectName, lec_units: lec, lab_units: lab, is_bridging: isBridging, units, apiPayload });
+                const queued = queueApprovalAction('subject_add', { programName, yearLevel, semester, subjectName, lec_units: lec, lab_units: lab, is_bridging: isBridging, units, apiPayload });
+                if (!queued) return;
                 closeModal();
                 showBanner(`Adding subject ${subjectName} is pending Academic Head approval.`, 'info');
                 return;
             }
+            const submitBtn = document.getElementById('global-modal-submit');
+            if (submitBtn) submitBtn.disabled = true;
             try {
                 await createSubjectAPI(apiPayload);
             } catch (error) {
                 console.error('Unable to add subject:', error);
-                showBanner('Unable to add subject.', 'error');
+                showBanner(`Unable to add subject: ${error.message}`, 'error');
+                if (submitBtn) submitBtn.disabled = false;
                 return;
             }
             const newSubject = { name: subjectName, lec_units: lec, lab_units: lab, units, is_bridging: isBridging };
@@ -4129,10 +4362,23 @@ function openAddSubjectModal() {
             if (!program.subjects[yearLevel]) program.subjects[yearLevel] = {};
             if (!program.subjects[yearLevel][semester]) program.subjects[yearLevel][semester] = [];
             program.subjects[yearLevel][semester].push(newSubject);
+            syncProgramBridgingSubjects(program);
+
+            if (programName !== State.activeProgram) {
+                State.activeProgram = programName;
+            }
+            if (State.resourceYearLevel && State.resourceYearLevel !== yearLevel) {
+                State.resourceYearLevel = yearLevel;
+            }
+            if (State.resourceSemester && State.resourceSemester !== semester) {
+                State.resourceSemester = semester;
+            }
+
             persistState();
             renderProgramResources();
+            if (typeof renderDashboard === 'function') renderDashboard();
             closeModal();
-            showBanner(`Added subject “${subjectName}” to ${programName}.`, 'success');
+            showBanner(`Added subject “${subjectName}” (Lec ${lec} + Lab ${lab} = ${units}u) to ${programName}.`, 'success');
         }
     });
 }
@@ -4250,29 +4496,33 @@ function deleteSectionWithVerification(programName, sectionName) {
             }
             const apiPayload = { program_name: programName, section_name: sectionName };
             if (!isHead) {
-                queueApprovalAction('section_delete', { programName, sectionName, apiPayload });
+                const queued = queueApprovalAction('section_delete', { programName, sectionName, apiPayload });
+                if (!queued) return;
                 closeModal();
                 showBanner(`Removing section ${sectionName} is pending Academic Head approval.`, 'info');
                 return;
             }
+            const submitBtn = document.getElementById('global-modal-submit');
+            if (submitBtn) submitBtn.disabled = true;
             try {
                 await deleteSectionAPI(programName, sectionName);
             } catch (error) {
                 console.error('Unable to delete section:', error);
-                showBanner('Unable to remove section.', 'error');
+                showBanner(`Unable to remove section: ${error.message}`, 'error');
+                if (submitBtn) submitBtn.disabled = false;
                 return;
             }
             const program = State.db.programs[programName];
             if (program) program.sections = (program.sections || []).filter(section => section !== sectionName);
             persistState();
             closeModal();
-            renderProgramResources();
+            renderPageSections();
             showBanner(`Section "${sectionName}" removed.`, 'success');
         }
     });
 }
 
-function deleteSubjectWithVerification(programName, yearKey, semKey, subjectName) {
+function deleteSubjectWithVerification(programName, yearKey, semKey, subjectName, isBridging = false) {
     const isHead = isAcademicHeadUser();
     openModal({
         title: isHead ? '⚠️ Remove Subject from Curriculum' : 'Request Subject Removal',
@@ -4281,7 +4531,7 @@ function deleteSubjectWithVerification(programName, yearKey, semKey, subjectName
             <div class="space-y-4">
                 <div class="rounded-2xl bg-red-50 border border-red-200 p-4">
                     <p class="text-sm font-bold text-red-700 mb-1">${isHead ? 'This action cannot be undone.' : 'Academic Head approval is required.'}</p>
-                    <p class="text-xs text-red-600">${isHead ? `This will remove <strong>${subjectName}</strong> from the <strong>${programName}</strong> curriculum (${yearKey} · ${semKey}).` : `Your request to remove <strong>${subjectName}</strong> from the curriculum will be sent to the Academic Head.`}</p>
+                    <p class="text-xs text-red-600">${isHead ? `This will remove <strong>${escapeHtml(subjectName)}</strong> from the <strong>${escapeHtml(programName)}</strong> curriculum (${escapeHtml(yearKey)} · ${escapeHtml(semKey)}).` : `Your request to remove <strong>${escapeHtml(subjectName)}</strong> from the curriculum will be sent to the Academic Head.`}</p>
                 </div>
                 <div>
                     <label class="block text-sm font-semibold text-slate-700 mb-2">
@@ -4317,28 +4567,35 @@ function deleteSubjectWithVerification(programName, yearKey, semKey, subjectName
                 program_name: programName,
                 year_level: yearKey,
                 semester: semKey,
-                subject_name: subjectName
+                subject_name: subjectName,
+                is_bridging: Boolean(isBridging || arr[idx]?.is_bridging)
             };
             if (!isHead) {
-                queueApprovalAction('subject_delete', { programName, yearLevel: yearKey, semester: semKey, subjectName, apiPayload });
+                const queued = queueApprovalAction('subject_delete', { programName, yearLevel: yearKey, semester: semKey, subjectName, is_bridging: apiPayload.is_bridging, apiPayload });
+                if (!queued) return;
                 closeModal();
                 showBanner(`Removing subject ${subjectName} is pending Academic Head approval.`, 'info');
                 return;
             }
+            const submitBtn = document.getElementById('global-modal-submit');
+            if (submitBtn) submitBtn.disabled = true;
             try {
                 await deleteSubjectAPI(apiPayload);
             } catch (error) {
                 console.error('Unable to delete subject:', error);
-                showBanner('Unable to remove subject.', 'error');
+                showBanner(`Unable to remove subject: ${error.message}`, 'error');
+                if (submitBtn) submitBtn.disabled = false;
                 return;
             }
             arr.splice(idx, 1);
             // Clean up empty containers
             if (arr.length === 0) delete program.subjects[yearKey][semKey];
             if (Object.keys(program.subjects[yearKey] || {}).length === 0) delete program.subjects[yearKey];
+            syncProgramBridgingSubjects(program);
             persistState();
             closeModal();
             renderProgramResources();
+            if (typeof renderDashboard === 'function') renderDashboard();
             showBanner(`Subject "${subjectName}" removed from curriculum.`, 'success');
         }
     });
@@ -4765,9 +5022,18 @@ function editSubject(programName, yearLevel, semester, subjectName, units, isBri
     }
     const existingSubject = State.db.programs[programName]?.subjects?.[yearLevel]?.[semester]?.find(subject => subject.name === subjectName);
     const existingHours = getSubjectHourParts(existingSubject || { units });
-    const currentType = isBridging ? 'bridging' : 'regular';
-    const semOptions = ['1st Semester', '2nd Semester', 'Summer Term'].map(s =>
-        `<option value="${s}" ${s === semester ? 'selected' : ''}>${s}</option>`).join('');
+    const resolvedIsBridging = existingSubject ? Boolean(existingSubject.is_bridging) : Boolean(isBridging);
+    const currentType = resolvedIsBridging ? 'bridging' : 'regular';
+
+    const yearList = ['1st Year', '2nd Year', '3rd Year', '4th Year'];
+    if (yearLevel && !yearList.includes(yearLevel)) yearList.push(yearLevel);
+    const yearOptions = yearList.map(y =>
+        `<option value="${escapeHtml(y)}" ${y === yearLevel ? 'selected' : ''}>${escapeHtml(y)}</option>`).join('');
+
+    const semList = ['1st Semester', '2nd Semester', 'Summer Term'];
+    if (semester && !semList.includes(semester)) semList.push(semester);
+    const semOptions = semList.map(s =>
+        `<option value="${escapeHtml(s)}" ${s === semester ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('');
 
     openModal({
         title: isAcademicHeadUser() ? 'Edit Subject' : 'Request Subject Edit',
@@ -4788,11 +5054,11 @@ function editSubject(programName, yearLevel, semester, subjectName, units, isBri
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <div>
                         <label class="block text-sm font-medium text-slate-700 mb-2">Lecture Hours</label>
-                        <input id="modal-edit-subject-lec" type="number" min="0" step="1" value="${existingHours.lec}" oninput="updateSubjectTotalHours('modal-edit-subject')" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]" />
+                        <input id="modal-edit-subject-lec" type="number" min="0" max="30" step="0.5" value="${existingHours.lec}" oninput="updateSubjectTotalHours('modal-edit-subject')" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]" />
                     </div>
                     <div>
                         <label class="block text-sm font-medium text-slate-700 mb-2">Lab Hours</label>
-                        <input id="modal-edit-subject-lab" type="number" min="0" step="1" value="${existingHours.lab}" oninput="updateSubjectTotalHours('modal-edit-subject')" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]" />
+                        <input id="modal-edit-subject-lab" type="number" min="0" max="30" step="0.5" value="${existingHours.lab}" oninput="updateSubjectTotalHours('modal-edit-subject')" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]" />
                     </div>
                     <div>
                         <label class="block text-sm font-medium text-slate-700 mb-2">Total Hours</label>
@@ -4803,26 +5069,23 @@ function editSubject(programName, yearLevel, semester, subjectName, units, isBri
                     <div>
                         <label class="block text-sm font-medium text-slate-700 mb-2">Year Level</label>
                         <select id="modal-edit-subject-year" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]">
-                            <option value="1st Year" ${yearLevel === '1st Year' ? 'selected' : ''}>1st Year</option>
-                            <option value="2nd Year" ${yearLevel === '2nd Year' ? 'selected' : ''}>2nd Year</option>
-                            <option value="3rd Year" ${yearLevel === '3rd Year' ? 'selected' : ''}>3rd Year</option>
-                            <option value="4th Year" ${yearLevel === '4th Year' ? 'selected' : ''}>4th Year</option>
+                            ${yearOptions}
                         </select>
                     </div>
-                </div>
-                <div id="modal-edit-subject-semester-field">
-                    <label class="block text-sm font-medium text-slate-700 mb-2">Semester</label>
-                    <select id="modal-edit-subject-semester" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]">
-                        ${semOptions}
-                    </select>
+                    <div id="modal-edit-subject-semester-field">
+                        <label class="block text-sm font-medium text-slate-700 mb-2">Semester</label>
+                        <select id="modal-edit-subject-semester" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]">
+                            ${semOptions}
+                        </select>
+                    </div>
                 </div>
             </div>
         `,
         onSubmit: async () => {
             const updatedName = document.getElementById('modal-edit-subject-name')?.value.trim();
-            const updatedLec = Math.max(0, Math.floor(Number(document.getElementById('modal-edit-subject-lec')?.value) || 0));
-            const updatedLab = Math.max(0, Math.floor(Number(document.getElementById('modal-edit-subject-lab')?.value) || 0));
-            const updatedUnits = updatedLec + updatedLab;
+            const updatedLec = Math.max(0, Math.round((Number(document.getElementById('modal-edit-subject-lec')?.value) || 0) * 100) / 100);
+            const updatedLab = Math.max(0, Math.round((Number(document.getElementById('modal-edit-subject-lab')?.value) || 0) * 100) / 100);
+            const updatedUnits = Math.round((updatedLec + updatedLab) * 100) / 100;
             const updatedYearLevel = document.getElementById('modal-edit-subject-year')?.value || yearLevel;
             const updatedIsBridging = document.getElementById('modal-edit-subject-type')?.value === 'bridging';
             const updatedSemester = document.getElementById('modal-edit-subject-semester')?.value || semester;
@@ -4831,8 +5094,8 @@ function editSubject(programName, yearLevel, semester, subjectName, units, isBri
                 showBanner('Please enter a subject title.', 'error');
                 return;
             }
-            if (updatedUnits < 1 || updatedUnits > 30) {
-                showBanner('Lecture and lab hours must add up to between 1 and 30 hours.', 'error');
+            if (updatedUnits < 0.5 || updatedUnits > 30) {
+                showBanner('Lecture and lab hours must add up to between 0.5 and 30 hours.', 'error');
                 return;
             }
 
@@ -4856,7 +5119,7 @@ function editSubject(programName, yearLevel, semester, subjectName, units, isBri
                 units: updatedUnits
             };
             if (!isAcademicHeadUser()) {
-                queueApprovalAction('subject_edit', {
+                const queued = queueApprovalAction('subject_edit', {
                     programName,
                     oldYearLevel: yearLevel,
                     oldSemester: semester,
@@ -4870,24 +5133,21 @@ function editSubject(programName, yearLevel, semester, subjectName, units, isBri
                     units: updatedUnits,
                     apiPayload
                 });
+                if (!queued) return;
                 closeModal();
                 showBanner(`Updating subject ${updatedName} is pending Academic Head approval.`, 'info');
                 return;
             }
+            const submitBtn = document.getElementById('global-modal-submit');
+            if (submitBtn) submitBtn.disabled = true;
             try {
                 await updateSubjectAPI(apiPayload);
             } catch (error) {
                 console.error('Unable to update subject:', error);
                 showBanner(`Unable to update subject: ${error.message}`, 'error');
+                if (submitBtn) submitBtn.disabled = false;
                 return;
             }
-
-            if (program.subjects?.[yearLevel]?.[semester]) {
-                program.subjects[yearLevel][semester] = program.subjects[yearLevel][semester].filter(sub => sub.name !== subjectName);
-            }
-            if (!program.subjects) program.subjects = {};
-            if (!program.subjects[updatedYearLevel]) program.subjects[updatedYearLevel] = {};
-            if (!program.subjects[updatedYearLevel][updatedSemester]) program.subjects[updatedYearLevel][updatedSemester] = [];
 
             const newSubject = {
                 name: updatedName,
@@ -4896,12 +5156,45 @@ function editSubject(programName, yearLevel, semester, subjectName, units, isBri
                 units: updatedUnits,
                 is_bridging: updatedIsBridging
             };
-            program.subjects[updatedYearLevel][updatedSemester].push(newSubject);
+
+            if (!program.subjects) program.subjects = {};
+            if (yearLevel === updatedYearLevel && semester === updatedSemester && Array.isArray(program.subjects?.[yearLevel]?.[semester])) {
+                const arr = program.subjects[yearLevel][semester];
+                const idx = arr.findIndex(sub => sub.name === subjectName);
+                if (idx !== -1) {
+                    arr[idx] = newSubject;
+                } else {
+                    arr.push(newSubject);
+                }
+            } else {
+                if (program.subjects?.[yearLevel]?.[semester]) {
+                    program.subjects[yearLevel][semester] = program.subjects[yearLevel][semester].filter(sub => sub.name !== subjectName);
+                    if (program.subjects[yearLevel][semester].length === 0) {
+                        delete program.subjects[yearLevel][semester];
+                    }
+                    if (Object.keys(program.subjects[yearLevel] || {}).length === 0) {
+                        delete program.subjects[yearLevel];
+                    }
+                }
+                if (!program.subjects[updatedYearLevel]) program.subjects[updatedYearLevel] = {};
+                if (!program.subjects[updatedYearLevel][updatedSemester]) program.subjects[updatedYearLevel][updatedSemester] = [];
+                program.subjects[updatedYearLevel][updatedSemester].push(newSubject);
+            }
+
+            syncProgramBridgingSubjects(program);
+
+            if (State.resourceYearLevel && State.resourceYearLevel !== updatedYearLevel) {
+                State.resourceYearLevel = updatedYearLevel;
+            }
+            if (State.resourceSemester && State.resourceSemester !== updatedSemester) {
+                State.resourceSemester = updatedSemester;
+            }
 
             persistState();
             renderProgramResources();
+            if (typeof renderDashboard === 'function') renderDashboard();
             closeModal();
-            showBanner(`Updated subject “${updatedName}”.`, 'success');
+            showBanner(`Updated subject “${updatedName}” (Lec ${updatedLec} + Lab ${updatedLab} = ${updatedUnits}u).`, 'success');
         }
     });
 }

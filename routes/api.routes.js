@@ -27,7 +27,8 @@ router.get('/request-history', verifyToken, apiController.getRequestHistory);
 router.post('/request-history', verifyToken, apiController.createRequestHistory);
 router.patch('/request-history/:id/status', verifyToken, apiController.updateRequestHistoryStatus);
 
-router.post('/programs', verifyToken, apiController.createProgram);
+router.post('/programs', verifyToken, requireAcademicHead, apiController.createProgram);
+router.patch('/programs/rename', verifyToken, requireAcademicHead, apiController.renameProgram);
 router.post('/sections', verifyToken, requireAcademicHead, apiController.createSection);
 router.delete('/sections', verifyToken, requireAcademicHead, apiController.deleteSection);
 router.post('/subjects', verifyToken, requireAcademicHead, apiController.createSubject);
