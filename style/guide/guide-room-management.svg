@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 320" width="760" height="320">
+  <rect x="0" y="0" width="760" height="320" rx="16" fill="#f8fafc"/>
+  <rect x="1" y="1" width="758" height="318" rx="15" fill="none" stroke="#e2e8f0" stroke-width="2"/>
+  <rect x="0" y="0" width="142" height="320" rx="16" fill="#7f0000"/><rect x="126" y="0" width="16" height="320" fill="#7f0000"/>
+  <circle cx="28" cy="28" r="12" fill="#ffffff" stroke="#fbbf24" stroke-width="2"/><text x="28" y="32" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="9" font-weight="800" fill="#7f0000">PUP</text>
+  <text x="46" y="26" font-family="Inter,Arial,sans-serif" font-size="9" font-weight="800" fill="#ffffff">PUP PQ-SCHED</text>
+  <rect x="10" y="228" width="122" height="17" rx="5" fill="#b45309"/>
+  <text x="24" y="239.5" font-family="Inter,Arial,sans-serif" font-size="8.5" font-weight="700" fill="#ffffff">Room Management</text>
+  <rect x="158" y="16" width="584" height="48" rx="12" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="174" y="45" font-family="Inter,Arial,sans-serif" font-size="13" font-weight="800" fill="#0f172a">Campus Buildings &amp; Rooms</text>
+  <rect x="612" y="27" width="116" height="26" rx="8" fill="#7f0000"/><text x="670" y="43" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="9" font-weight="700" fill="#ffffff">+ Add Room</text>
+  <rect x="158" y="76" width="284" height="214" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="174" y="98" font-family="Inter,Arial,sans-serif" font-size="10.5" font-weight="800" fill="#0f172a">Main Building</text>
+  <rect x="174" y="110" width="252" height="34" rx="9" fill="#f8fafc" stroke="#e2e8f0"/><text x="188" y="131" font-family="Inter,Arial,sans-serif" font-size="9.5" font-weight="700" fill="#1e293b">AVR</text><text x="412" y="131" text-anchor="end" font-family="Inter,Arial,sans-serif" font-size="8.5" font-weight="700" fill="#dc2626">Delete</text>
+  <rect x="174" y="152" width="252" height="34" rx="9" fill="#f8fafc" stroke="#e2e8f0"/><text x="188" y="173" font-family="Inter,Arial,sans-serif" font-size="9.5" font-weight="700" fill="#1e293b">MB-201</text><text x="412" y="173" text-anchor="end" font-family="Inter,Arial,sans-serif" font-size="8.5" font-weight="700" fill="#dc2626">Delete</text>
+  <rect x="174" y="194" width="252" height="34" rx="9" fill="#f8fafc" stroke="#e2e8f0"/><text x="188" y="215" font-family="Inter,Arial,sans-serif" font-size="9.5" font-weight="700" fill="#1e293b">ComLab 1</text><text x="412" y="215" text-anchor="end" font-family="Inter,Arial,sans-serif" font-size="8.5" font-weight="700" fill="#dc2626">Delete</text>
+  <rect x="456" y="76" width="286" height="214" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="472" y="98" font-family="Inter,Arial,sans-serif" font-size="10.5" font-weight="800" fill="#0f172a">New Building</text>
+  <rect x="472" y="110" width="254" height="34" rx="9" fill="#f8fafc" stroke="#e2e8f0"/><text x="486" y="131" font-family="Inter,Arial,sans-serif" font-size="9.5" font-weight="700" fill="#1e293b">NB-101</text><text x="712" y="131" text-anchor="end" font-family="Inter,Arial,sans-serif" font-size="8.5" font-weight="700" fill="#dc2626">Delete</text>
+  <rect x="472" y="152" width="254" height="34" rx="9" fill="#f8fafc" stroke="#e2e8f0"/><text x="486" y="173" font-family="Inter,Arial,sans-serif" font-size="9.5" font-weight="700" fill="#1e293b">NB-201</text><text x="712" y="173" text-anchor="end" font-family="Inter,Arial,sans-serif" font-size="8.5" font-weight="700" fill="#dc2626">Delete</text>
+  <rect x="472" y="194" width="254" height="34" rx="9" fill="#f8fafc" stroke="#e2e8f0"/><text x="486" y="215" font-family="Inter,Arial,sans-serif" font-size="9.5" font-weight="700" fill="#1e293b">NB-202</text><text x="712" y="215" text-anchor="end" font-family="Inter,Arial,sans-serif" font-size="8.5" font-weight="700" fill="#dc2626">Delete</text>
+  <text x="450" y="308" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="9" font-weight="600" fill="#64748b">Rooms added here immediately appear in Faculty Loading &amp; Room Schedules</text>
+  <g transform="translate(290,92)"><circle r="13" fill="#7f0000" stroke="#ffffff" stroke-width="2.5"/><text x="0" y="4.5" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="800" fill="#ffffff">1</text></g>
+  <g transform="translate(670,24)"><circle r="13" fill="#7f0000" stroke="#ffffff" stroke-width="2.5"/><text x="0" y="4.5" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="800" fill="#ffffff">2</text></g>
+  <g transform="translate(412,126)"><circle r="13" fill="#7f0000" stroke="#ffffff" stroke-width="2.5"/><text x="0" y="4.5" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="800" fill="#ffffff">3</text></g>
+</svg>

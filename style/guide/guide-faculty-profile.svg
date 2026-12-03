@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 320" width="760" height="320">
+  <rect x="0" y="0" width="760" height="320" rx="16" fill="#f8fafc"/>
+  <rect x="1" y="1" width="758" height="318" rx="15" fill="none" stroke="#e2e8f0" stroke-width="2"/>
+  <rect x="0" y="0" width="142" height="320" rx="16" fill="#7f0000"/><rect x="126" y="0" width="16" height="320" fill="#7f0000"/>
+  <circle cx="28" cy="28" r="12" fill="#ffffff" stroke="#fbbf24" stroke-width="2"/><text x="28" y="32" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="9" font-weight="800" fill="#7f0000">PUP</text>
+  <text x="46" y="26" font-family="Inter,Arial,sans-serif" font-size="9" font-weight="800" fill="#ffffff">PUP PQ-SCHED</text>
+  <rect x="10" y="102" width="122" height="17" rx="5" fill="#b45309"/>
+  <text x="24" y="113.5" font-family="Inter,Arial,sans-serif" font-size="8.5" font-weight="700" fill="#ffffff">Faculty Profile</text>
+  <rect x="158" y="16" width="584" height="50" rx="12" fill="#ffffff" stroke="#e2e8f0"/>
+  <rect x="172" y="28" width="210" height="26" rx="8" fill="#f8fafc" stroke="#cbd5e1"/><text x="184" y="45" font-family="Inter,Arial,sans-serif" font-size="9" fill="#94a3b8">Search professor name...</text>
+  <rect x="392" y="28" width="90" height="26" rx="8" fill="#f1f5f9"/><text x="437" y="45" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="8.5" font-weight="600" fill="#334155">All Programs ▾</text>
+  <rect x="492" y="28" width="112" height="26" rx="8" fill="#7f0000"/><text x="548" y="45" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="8.5" font-weight="700" fill="#ffffff">+ Add Faculty</text>
+  <rect x="612" y="28" width="116" height="26" rx="8" fill="#0f172a"/><text x="670" y="45" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="8.5" font-weight="700" fill="#ffffff">Export Excel</text>
+  <rect x="158" y="78" width="214" height="214" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
+  <rect x="170" y="92" width="190" height="38" rx="9" fill="#fef2f2" stroke="#fca5a5"/><text x="180" y="110" font-family="Inter,Arial,sans-serif" font-size="9" font-weight="700" fill="#0f172a">ABAJA, KENNETH E.</text><text x="180" y="123" font-family="Inter,Arial,sans-serif" font-size="7.5" fill="#64748b">Regular · Active</text>
+  <rect x="170" y="140" width="190" height="38" rx="9" fill="#f8fafc" stroke="#e2e8f0"/><text x="180" y="158" font-family="Inter,Arial,sans-serif" font-size="9" font-weight="700" fill="#0f172a">DELA CRUZ, JUAN P.</text><text x="180" y="171" font-family="Inter,Arial,sans-serif" font-size="7.5" fill="#64748b">Part-Time · Active</text>
+  <rect x="170" y="188" width="190" height="38" rx="9" fill="#f8fafc" stroke="#e2e8f0"/><text x="180" y="206" font-family="Inter,Arial,sans-serif" font-size="9" font-weight="700" fill="#0f172a">SANTOS, MARIA L.</text><text x="180" y="219" font-family="Inter,Arial,sans-serif" font-size="7.5" fill="#64748b">Designee · Active</text>
+  <rect x="384" y="78" width="358" height="214" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="402" y="102" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="800" fill="#0f172a">ABAJA, KENNETH E.</text>
+  <rect x="626" y="88" width="102" height="22" rx="7" fill="#eef2ff" stroke="#c7d2fe"/><text x="677" y="102" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="8.5" font-weight="700" fill="#4338ca">Edit Profile</text>
+  <rect x="402" y="118" width="324" height="36" rx="8" fill="#f8fafc" stroke="#e2e8f0"/><text x="412" y="132" font-family="Inter,Arial,sans-serif" font-size="8" font-weight="700" fill="#64748b">EMAIL &amp; CLASSIFICATION</text><text x="412" y="146" font-family="Inter,Arial,sans-serif" font-size="9" font-weight="600" fill="#1e293b">professor@pup.edu.ph · Regular Faculty</text>
+  <rect x="402" y="162" width="324" height="48" rx="8" fill="#f8fafc" stroke="#e2e8f0"/><text x="412" y="177" font-family="Inter,Arial,sans-serif" font-size="8" font-weight="700" fill="#64748b">DEGREES &amp; SPECIALIZATION</text><text x="412" y="193" font-family="Inter,Arial,sans-serif" font-size="9" fill="#334155">BSIT · MIT · Software Engineering</text>
+  <rect x="402" y="218" width="324" height="58" rx="8" fill="#fffbeb" stroke="#fde68a"/><text x="412" y="234" font-family="Inter,Arial,sans-serif" font-size="8" font-weight="700" fill="#b45309">PREFERRED SUBJECTS &amp; TIMES</text><text x="412" y="250" font-family="Inter,Arial,sans-serif" font-size="9" fill="#78350f">Mon/Wed 08:00 AM - 12:00 PM · Web Dev</text>
+  <text x="450" y="308" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="9" font-weight="600" fill="#64748b">Saving a professor email pre-fills it automatically in Email Workload</text>
+  <g transform="translate(275,26)"><circle r="13" fill="#7f0000" stroke="#ffffff" stroke-width="2.5"/><text x="0" y="4.5" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="800" fill="#ffffff">1</text></g>
+  <g transform="translate(470,122)"><circle r="13" fill="#7f0000" stroke="#ffffff" stroke-width="2.5"/><text x="0" y="4.5" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="800" fill="#ffffff">2</text></g>
+  <g transform="translate(548,26)"><circle r="13" fill="#7f0000" stroke="#ffffff" stroke-width="2.5"/><text x="0" y="4.5" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="800" fill="#ffffff">3</text></g>
+  <g transform="translate(670,26)"><circle r="13" fill="#7f0000" stroke="#ffffff" stroke-width="2.5"/><text x="0" y="4.5" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="800" fill="#ffffff">4</text></g>
+</svg>

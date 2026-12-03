@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 320" width="760" height="320">
+  <rect x="0" y="0" width="760" height="320" rx="16" fill="#f8fafc"/>
+  <rect x="1" y="1" width="758" height="318" rx="15" fill="none" stroke="#e2e8f0" stroke-width="2"/>
+  <rect x="0" y="0" width="142" height="320" rx="16" fill="#7f0000"/><rect x="126" y="0" width="16" height="320" fill="#7f0000"/>
+  <circle cx="28" cy="28" r="12" fill="#ffffff" stroke="#fbbf24" stroke-width="2"/><text x="28" y="32" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="9" font-weight="800" fill="#7f0000">PUP</text>
+  <text x="46" y="26" font-family="Inter,Arial,sans-serif" font-size="9" font-weight="800" fill="#ffffff">PUP PQ-SCHED</text>
+  <rect x="10" y="102" width="122" height="17" rx="5" fill="#b45309"/>
+  <text x="24" y="113.5" font-family="Inter,Arial,sans-serif" font-size="8.5" font-weight="700" fill="#ffffff">Faculty Profile</text>
+  <rect x="158" y="16" width="584" height="276" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="178" y="42" font-family="Inter,Arial,sans-serif" font-size="13" font-weight="800" fill="#0f172a">Add New Faculty Profile</text>
+  <rect x="178" y="56" width="266" height="168" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="192" y="76" font-family="Inter,Arial,sans-serif" font-size="9.5" font-weight="800" fill="#7f0000">Basic &amp; Contact Information</text>
+  <rect x="192" y="88" width="238" height="24" rx="6" fill="#ffffff" stroke="#cbd5e1"/><text x="200" y="103" font-family="Inter,Arial,sans-serif" font-size="8.5" fill="#64748b">Full Name (Last, First M.I.)</text>
+  <rect x="192" y="120" width="238" height="24" rx="6" fill="#ffffff" stroke="#cbd5e1"/><text x="200" y="135" font-family="Inter,Arial,sans-serif" font-size="8.5" fill="#64748b">Email Address (@pup.edu.ph)</text>
+  <rect x="192" y="152" width="238" height="24" rx="6" fill="#ffffff" stroke="#cbd5e1"/><text x="200" y="167" font-family="Inter,Arial,sans-serif" font-size="8.5" fill="#64748b">Program &amp; Classification</text>
+  <rect x="192" y="184" width="238" height="24" rx="6" fill="#ffffff" stroke="#cbd5e1"/><text x="200" y="199" font-family="Inter,Arial,sans-serif" font-size="8.5" fill="#64748b">Designation / Rank</text>
+  <rect x="458" y="56" width="264" height="168" rx="12" fill="#fffbeb" stroke="#fde68a"/>
+  <text x="472" y="76" font-family="Inter,Arial,sans-serif" font-size="9.5" font-weight="800" fill="#b45309">Qualifications &amp; Preferences</text>
+  <rect x="472" y="88" width="236" height="24" rx="6" fill="#ffffff" stroke="#fcd34d"/><text x="480" y="103" font-family="Inter,Arial,sans-serif" font-size="8.5" fill="#78350f">Baccalaureate / Masters / Doctorate</text>
+  <rect x="472" y="120" width="236" height="24" rx="6" fill="#ffffff" stroke="#fcd34d"/><text x="480" y="135" font-family="Inter,Arial,sans-serif" font-size="8.5" fill="#78350f">PRC License &amp; Specialization</text>
+  <rect x="472" y="152" width="236" height="24" rx="6" fill="#ffffff" stroke="#fcd34d"/><text x="480" y="167" font-family="Inter,Arial,sans-serif" font-size="8.5" fill="#78350f">Preferred Subjects</text>
+  <rect x="472" y="184" width="236" height="24" rx="6" fill="#ffffff" stroke="#fcd34d"/><text x="480" y="199" font-family="Inter,Arial,sans-serif" font-size="8.5" fill="#78350f">Preferred Days &amp; Times</text>
+  <rect x="536" y="240" width="186" height="34" rx="10" fill="#7f0000"/>
+  <text x="629" y="261" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="10.5" font-weight="700" fill="#ffffff">Save Faculty Profile</text>
+  <text x="450" y="308" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="9" font-weight="600" fill="#64748b">Preferred times highlight matching cells in yellow on Faculty Loading</text>
+  <g transform="translate(180,56)"><circle r="13" fill="#7f0000" stroke="#ffffff" stroke-width="2.5"/><text x="0" y="4.5" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="800" fill="#ffffff">1</text></g>
+  <g transform="translate(460,56)"><circle r="13" fill="#7f0000" stroke="#ffffff" stroke-width="2.5"/><text x="0" y="4.5" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="800" fill="#ffffff">2</text></g>
+  <g transform="translate(536,256)"><circle r="13" fill="#7f0000" stroke="#ffffff" stroke-width="2.5"/><text x="0" y="4.5" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="12" font-weight="800" fill="#ffffff">3</text></g>
+</svg>

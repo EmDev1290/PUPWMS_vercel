@@ -7,7 +7,7 @@ const BACKEND_URL = (typeof window !== 'undefined' && window.location && (window
 
 if (typeof window !== 'undefined' && BACKEND_URL && window.fetch) {
     const _originalFetch = window.fetch;
-    window.fetch = function(input, init) {
+    window.fetch = function (input, init) {
         try {
             if (typeof input === 'string') {
                 if (input.startsWith('/api')) {
@@ -68,7 +68,7 @@ function isFacultyActive(f) {
 function findSubjectInfo(subjectName, programName) {
     if (!subjectName || !State || !State.db || !State.db.programs) return null;
     const cleanSub = String(subjectName).replace(/^\[\s*BRIDGING\s*\]\s*/i, '').trim().toLowerCase();
-    
+
     // Check in specified program first
     if (programName && State.db.programs[programName]) {
         const prog = State.db.programs[programName];
@@ -85,7 +85,7 @@ function findSubjectInfo(subjectName, programName) {
             }
         }
     }
-    
+
     // Check across all programs
     for (const pKey of Object.keys(State.db.programs)) {
         const prog = State.db.programs[pKey];
@@ -538,7 +538,7 @@ function renderPreferredTimeList(listId, entries = [], hiddenInputId) {
                 const remaining = Array.from(listContainer.querySelectorAll('[data-day][data-time]'))
                     .map(el => `${el.dataset.day} ${el.dataset.time}`);
                 hiddenInput.value = remaining.join(', ');
-                
+
                 // Refresh interval checkboxes if currently showing the removed day
                 const editDaySelect = document.getElementById('faculty-update-pref-day');
                 if (editDaySelect && editDaySelect.value === removedDay) {
@@ -1872,8 +1872,8 @@ function renderApprovalQueueModalBody() {
                     <div class="flex items-center gap-1.5 flex-shrink-0">
                         <span class="text-[10px] font-semibold uppercase text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2 py-1">Pending</span>
                         ${isCurrentRequester
-                            ? `<button type="button" data-cancel-approval-id="${escapeHtml(item.id)}" class="rounded-lg border border-orange-200 bg-white px-2.5 py-1 text-[10px] font-bold uppercase text-orange-700 hover:bg-orange-50">Cancel</button>`
-                            : `<button type="button" data-approve-single-id="${escapeHtml(item.id)}" class="rounded-lg border border-emerald-200 bg-emerald-600 px-2.5 py-1 text-[10px] font-bold uppercase text-white hover:bg-emerald-700">Approve</button>
+                    ? `<button type="button" data-cancel-approval-id="${escapeHtml(item.id)}" class="rounded-lg border border-orange-200 bg-white px-2.5 py-1 text-[10px] font-bold uppercase text-orange-700 hover:bg-orange-50">Cancel</button>`
+                    : `<button type="button" data-approve-single-id="${escapeHtml(item.id)}" class="rounded-lg border border-emerald-200 bg-emerald-600 px-2.5 py-1 text-[10px] font-bold uppercase text-white hover:bg-emerald-700">Approve</button>
                                <button type="button" data-reject-approval-id="${escapeHtml(item.id)}" class="rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[10px] font-bold uppercase text-red-700 hover:bg-red-50">Reject</button>`}
                     </div>
                 </li>
@@ -2477,7 +2477,7 @@ function renderProgramResources() {
         const searchInput = document.getElementById('resource-faculty-search');
         if (searchInput && searchInput.value && searchInput.value.trim()) {
             const q = searchInput.value.trim().toLowerCase();
-            filteredStaff = filteredStaff.filter(f => 
+            filteredStaff = filteredStaff.filter(f =>
                 (f.name || '').toLowerCase().includes(q) ||
                 (f.baseDesignation || '').toLowerCase().includes(q) ||
                 (f.employmentType || '').toLowerCase().includes(q)
@@ -6304,8 +6304,8 @@ function renderRoomSchedulePreview() {
             if (entry) {
                 const load = entry.load;
                 const isBridging = getSubjectBridgingStatus(load.program || State.activeProgram, load.sub);
-                const bridgingBadge = isBridging 
-                    ? '<span class="inline-block bg-orange-100 text-orange-800 border border-orange-300 px-1 py-0.5 rounded text-[8px] font-black uppercase tracking-wider mr-1">BRIDGING</span>' 
+                const bridgingBadge = isBridging
+                    ? '<span class="inline-block bg-orange-100 text-orange-800 border border-orange-300 px-1 py-0.5 rounded text-[8px] font-black uppercase tracking-wider mr-1">BRIDGING</span>'
                     : '';
                 const typeBadge = isBridging
                     ? '<span class="inline-block bg-orange-100 text-orange-800 border border-orange-300 px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-wider">BRIDGING</span>'
@@ -6444,8 +6444,8 @@ function renderFacultyCalendar() {
             if (entry) {
                 const load = entry.load;
                 const isBridging = getSubjectBridgingStatus(load.program || programName, load.sub);
-                const bridgingBadge = isBridging 
-                    ? '<span class="inline-block bg-orange-100 text-orange-800 border border-orange-300 px-1 py-0.5 rounded text-[8px] font-black uppercase tracking-wider mr-1">BRIDGING</span>' 
+                const bridgingBadge = isBridging
+                    ? '<span class="inline-block bg-orange-100 text-orange-800 border border-orange-300 px-1 py-0.5 rounded text-[8px] font-black uppercase tracking-wider mr-1">BRIDGING</span>'
                     : '';
                 const cleanSub = String(load.sub || '').replace(/^\[\s*BRIDGING\s*\]\s*/i, '');
                 const compHours = Number(load.units) || 0;
@@ -6625,8 +6625,8 @@ function renderTimetable() {
             if (entry) {
                 const load = entry.load;
                 const isBridging = getSubjectBridgingStatus(load.program || State.activeProgram, load.sub);
-                const bridgingBadge = isBridging 
-                    ? '<span class="inline-block bg-orange-100 text-orange-800 border border-orange-300 px-1 py-0.5 rounded text-[8px] font-black uppercase tracking-wider mr-1">BRIDGING</span>' 
+                const bridgingBadge = isBridging
+                    ? '<span class="inline-block bg-orange-100 text-orange-800 border border-orange-300 px-1 py-0.5 rounded text-[8px] font-black uppercase tracking-wider mr-1">BRIDGING</span>'
                     : '';
                 const typeBadge = isBridging
                     ? '<span class="inline-block bg-orange-100 text-orange-800 border border-orange-300 px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-wider">BRIDGING</span>'
@@ -6969,7 +6969,7 @@ async function initApp() {
             if (settings.signatory_prepared_by) localStorage.setItem('signatory_prepared_by', settings.signatory_prepared_by);
             if (settings.signatory_noted_by) localStorage.setItem('signatory_noted_by', settings.signatory_noted_by);
         }
-    } catch (_) {}
+    } catch (_) { }
     initializeSystemModules();
     updateSidebarUser();
 
@@ -7275,7 +7275,7 @@ function openAccountSettingsMenuModal() {
                     badge.classList.remove('hidden');
                 }
             })
-            .catch(() => {});
+            .catch(() => { });
     }
 }
 
@@ -8187,8 +8187,8 @@ function renderManageForgotPasswordContent() {
                                     <td class="px-4 py-3 font-medium text-slate-700">${escapeHtml(u.display_name || '—')}</td>
                                     <td class="px-4 py-3">
                                         ${u.id_number
-                                            ? `<span class="font-mono text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200">${escapeHtml(u.id_number)}</span>`
-                                            : '<span class="text-amber-600 italic">Not set</span>'}
+                ? `<span class="font-mono text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200">${escapeHtml(u.id_number)}</span>`
+                : '<span class="text-amber-600 italic">Not set</span>'}
                                     </td>
                                     <td class="px-4 py-3 text-right">
                                         <button type="button" data-fp-manage-user="${escapeHtml(u.username)}" class="px-2.5 py-1.5 rounded-lg bg-[#7f0000] hover:bg-[#660000] text-white text-[11px] font-semibold transition">
@@ -8233,31 +8233,31 @@ function renderManageForgotPasswordContent() {
                         </thead>
                         <tbody class="divide-y divide-slate-100">
                             ${requests.map(r => {
-                                let badge = '';
-                                if (r.status === 'pending') {
-                                    badge = '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">Pending</span>';
-                                } else if (r.status === 'approved' || r.status === 'completed') {
-                                    badge = `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">${r.status === 'approved' ? 'Approved' : 'Reset'}</span>`;
-                                } else if (r.status === 'admin_reset') {
-                                    badge = '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800 border border-blue-200">Admin Reset</span>';
-                                } else {
-                                    badge = '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-200">Rejected</span>';
-                                }
+            let badge = '';
+            if (r.status === 'pending') {
+                badge = '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">Pending</span>';
+            } else if (r.status === 'approved' || r.status === 'completed') {
+                badge = `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">${r.status === 'approved' ? 'Approved' : 'Reset'}</span>`;
+            } else if (r.status === 'admin_reset') {
+                badge = '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800 border border-blue-200">Admin Reset</span>';
+            } else {
+                badge = '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-200">Rejected</span>';
+            }
 
-                                const actionsHtml = r.status === 'pending'
-                                    ? `
+            const actionsHtml = r.status === 'pending'
+                ? `
                                         <div class="flex items-center justify-end gap-1.5">
                                             <button type="button" data-fp-approve="${escapeHtml(String(r.id))}" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition">Approve</button>
                                             <button type="button" data-fp-reject="${escapeHtml(String(r.id))}" class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold transition">Reject</button>
                                         </div>
                                     `
-                                    : `
+                : `
                                         <button type="button" data-fp-delete="${escapeHtml(String(r.id))}" class="p-1 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition" title="Remove log">
                                             <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                                         </button>
                                     `;
 
-                                return `
+            return `
                                     <tr class="hover:bg-slate-50 transition">
                                         <td class="px-4 py-3">
                                             <div class="font-bold text-slate-800">${escapeHtml(r.username || '')}</div>
@@ -8272,7 +8272,7 @@ function renderManageForgotPasswordContent() {
                                         <td class="px-4 py-3 text-right">${actionsHtml}</td>
                                     </tr>
                                 `;
-                            }).join('')}
+        }).join('')}
                         </tbody>
                     </table>
                 </div>
@@ -8448,7 +8448,7 @@ function openEmailWorkloadModal() {
 
     // Helper to generate formatted plain-text workload message for email clients
     const buildPlainTextBody = (customNotes = '') => {
-        const scheduleLines = loads.map((l, i) => 
+        const scheduleLines = loads.map((l, i) =>
             `  ${i + 1}. ${l.sub}\n     Section: ${l.sec} | Schedule: ${l.day} ${l.time}\n     Room: ${formatBuildingRoom(l)} | Type: ${l.component_type || 'Lec'} | Units: ${Number(l.units) || 0}u`
         ).join('\n\n');
 
@@ -8550,7 +8550,7 @@ Polytechnic University of the Philippines - Parañaque City Campus`;
         if (faculty && faculty.email !== recipientEmail) {
             faculty.email = recipientEmail;
             if (typeof updateFacultyAPI === 'function') {
-                updateFacultyAPI(faculty).catch(() => {});
+                updateFacultyAPI(faculty).catch(() => { });
             }
         }
 
@@ -8758,7 +8758,7 @@ Polytechnic University of the Philippines - Parañaque City Campus`;
             if (faculty && faculty.email !== recipientEmail) {
                 faculty.email = recipientEmail;
                 if (typeof updateFacultyAPI === 'function') {
-                    updateFacultyAPI(faculty).catch(() => {});
+                    updateFacultyAPI(faculty).catch(() => { });
                 }
             }
 
@@ -8952,10 +8952,10 @@ function openEmailAllFacultyWorkloadsModal() {
     const isEmailValid = (email) => Boolean(email && String(email).trim() && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email).trim()));
 
     const facultyList = allFaculty.map(f => {
-        const loads = State.db.loads.filter(l => 
-            l.prof === f.name && 
-            l.sy === sy && 
-            (programFilter === 'All' || l.program === programFilter) && 
+        const loads = State.db.loads.filter(l =>
+            l.prof === f.name &&
+            l.sy === sy &&
+            (programFilter === 'All' || l.program === programFilter) &&
             (semester === 'All' || String(l.semester) === String(semester))
         );
         const totalUnits = loads.reduce((sum, l) => sum + (Number(l.units) || 0), 0);
@@ -9032,10 +9032,10 @@ function openEmailAllFacultyWorkloadsModal() {
                 `}
             </td>
             <td class="p-3">
-                ${item.loads.length > 0 
-                    ? `<span class="font-semibold text-slate-800">${item.loads.length} classes <span class="text-slate-400 font-normal">(${item.totalUnits}u)</span></span>`
-                    : `<span class="text-slate-400 italic">0 classes</span>`
-                }
+                ${item.loads.length > 0
+            ? `<span class="font-semibold text-slate-800">${item.loads.length} classes <span class="text-slate-400 font-normal">(${item.totalUnits}u)</span></span>`
+            : `<span class="text-slate-400 italic">0 classes</span>`
+        }
             </td>
             <td class="p-3 text-right" id="batch-status-${escapeHtml(item.id)}">
                 ${item.hasEmail ? `
@@ -9074,8 +9074,8 @@ function openEmailAllFacultyWorkloadsModal() {
         if (submitBtn) {
             submitBtn.innerText = `Send via System SMTP (${checked})`;
             submitBtn.disabled = checked === 0;
-            submitBtn.className = checked === 0 
-                ? "px-5 py-2.5 rounded-xl bg-slate-300 text-slate-500 text-xs font-bold cursor-not-allowed transition" 
+            submitBtn.className = checked === 0
+                ? "px-5 py-2.5 rounded-xl bg-slate-300 text-slate-500 text-xs font-bold cursor-not-allowed transition"
                 : "px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow transition flex items-center gap-1.5 cursor-pointer";
         }
     };
@@ -9487,7 +9487,7 @@ function openEmailSectionModal() {
     // Plain text generator for webmail clients
     const buildPlainTextBody = (presName = '', customNotes = '') => {
         const recipientGreeting = presName ? `Dear ${presName},` : `Dear Class President & Section Officers of ${sec},`;
-        const scheduleLines = loads.map((l, i) => 
+        const scheduleLines = loads.map((l, i) =>
             `  ${i + 1}. ${l.sub}\n     Instructor: ${l.prof || 'TBA'} | Schedule: ${l.day} ${l.time}\n     Room: ${formatBuildingRoom(l)} | Type: ${l.component_type || 'Lec'} | Units: ${Number(l.units) || 0}u`
         ).join('\n\n');
 
@@ -10059,6 +10059,26 @@ function setSystemGuideTab(tab) {
 }
 window.setSystemGuideTab = setSystemGuideTab;
 
+function openGuideImageZoom(imgSrc, caption = '') {
+    const existing = document.getElementById('guide-image-zoom-overlay');
+    if (existing) existing.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'guide-image-zoom-overlay';
+    overlay.className = 'fixed inset-0 z-[10050] bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4 cursor-zoom-out';
+    overlay.innerHTML = `
+        <div class="max-w-5xl w-full bg-white rounded-3xl p-3 sm:p-4 shadow-2xl space-y-2 cursor-default" onclick="event.stopPropagation()">
+            <div class="flex items-center justify-between px-1">
+                <span class="text-xs font-bold text-slate-700">${escapeHtml(caption || 'Visual Guide Preview')}</span>
+                <button type="button" onclick="document.getElementById('guide-image-zoom-overlay')?.remove()" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700">Close ✕</button>
+            </div>
+            <img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(caption || 'System Guide Diagram')}" class="w-full h-auto rounded-2xl border border-slate-200 bg-slate-50" />
+        </div>
+    `;
+    overlay.onclick = () => overlay.remove();
+    document.body.appendChild(overlay);
+}
+window.openGuideImageZoom = openGuideImageZoom;
+
 function renderSystemGuideBody() {
     const container = document.getElementById('system-guide-body');
     if (!container) return;
@@ -10072,6 +10092,7 @@ function renderSystemGuideBody() {
     const isAide = isLoggedIn && isAcademicAideUser();
 
     if (tab === 'page') {
+        const imgSrc = `../style/guide/guide-${pageKey}.svg?v=20261203`;
         const roleBox = isHead
             ? `<div class="rounded-2xl bg-purple-50 border border-purple-200 p-3 text-xs text-purple-900">
                    <span class="font-bold">Academic Head Access:</span> Your edits apply immediately across all devices. Check <strong>Changes for Approval</strong> on the Dashboard for Aide requests, and click your bottom-left profile for <strong>User Management</strong>, <strong>Signatories</strong>, <strong>Manage Emails</strong>, and <strong>Manage Forgot Password</strong>.
@@ -10090,6 +10111,15 @@ function renderSystemGuideBody() {
                         <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-red-50 text-[#7f0000] border border-red-200">${escapeHtml(guide.badge)}</span>
                     </div>
                     <p class="text-xs text-slate-600 leading-relaxed">${escapeHtml(guide.summary)}</p>
+                </div>
+
+                <!-- Annotated Visual Guide Image -->
+                <div class="rounded-2xl bg-white border border-slate-200 p-2.5 shadow-xs">
+                    <div class="relative group cursor-zoom-in overflow-hidden rounded-xl border border-slate-100 bg-slate-50" onclick="openGuideImageZoom('${imgSrc}', '${escapeHtml(guide.title)}')">
+                        <img src="${imgSrc}" alt="${escapeHtml(guide.title)} Visual Guide" class="w-full h-auto block transition-transform duration-200 group-hover:scale-[1.01]" onerror="this.closest('.rounded-2xl').classList.add('hidden')" />
+                        <span class="absolute bottom-2 right-2 px-2.5 py-1 rounded-full bg-slate-900/75 text-white text-[10px] font-semibold backdrop-blur-xs opacity-90 group-hover:opacity-100">Click to enlarge</span>
+                    </div>
+                    <p class="text-[11px] text-slate-500 mt-2 px-1 text-center">Red numbered markers (1, 2, 3...) match the step-by-step instructions below.</p>
                 </div>
 
                 <div class="space-y-2.5">
@@ -10115,6 +10145,7 @@ function renderSystemGuideBody() {
             </div>
         `;
     } else {
+        const workflowImgSrc = '../style/guide/guide-workflow.svg?v=20261203';
         const workflowSteps = [
             { num: 1, title: 'Import Spreadsheets (Optional)', page: isHead ? 'file-management.html' : null, desc: 'Academic Heads can upload Room, Faculty Profile, and Course Offering Excel/ODS files in File Management and click "Scan and Sync Database".' },
             { num: 2, title: 'Verify Rooms & Buildings', page: isLoggedIn ? 'room-management.html' : null, desc: 'Check or add rooms under Main Building and New Building in Room Management.' },
@@ -10126,8 +10157,14 @@ function renderSystemGuideBody() {
         ];
 
         container.innerHTML = `
-            <div class="space-y-2.5">
-                <p class="text-xs text-slate-600 mb-2">Follow these steps in order to set up a semester and distribute official schedules:</p>
+            <div class="space-y-3">
+                <div class="rounded-2xl bg-white border border-slate-200 p-2.5 shadow-xs">
+                    <div class="relative group cursor-zoom-in overflow-hidden rounded-xl border border-slate-100 bg-slate-50" onclick="openGuideImageZoom('${workflowImgSrc}', 'Complete 7-Step Semester Workflow')">
+                        <img src="${workflowImgSrc}" alt="Complete 7-Step Semester Workflow Diagram" class="w-full h-auto block transition-transform duration-200 group-hover:scale-[1.01]" onerror="this.closest('.rounded-2xl').classList.add('hidden')" />
+                        <span class="absolute bottom-2 right-2 px-2.5 py-1 rounded-full bg-slate-900/75 text-white text-[10px] font-semibold backdrop-blur-xs opacity-90 group-hover:opacity-100">Click to enlarge</span>
+                    </div>
+                </div>
+                <p class="text-xs text-slate-600">Follow these steps in order to set up a semester and distribute official schedules:</p>
                 ${workflowSteps.map(step => `
                     <div class="flex items-start justify-between gap-3 rounded-2xl bg-white border border-slate-200 p-3 shadow-xs">
                         <div class="flex items-start gap-3">
