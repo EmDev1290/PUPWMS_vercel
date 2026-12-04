@@ -1,3 +1,9 @@
+window.renderFacultyWorkloadsPage = function () {
+    renderSYDropdown();
+    updateFacultyWorkloadDropdown();
+    renderFacultyCalendar();
+};
+
 document.addEventListener('DOMContentLoaded', function () {
     function init() {
         renderSYDropdown();
