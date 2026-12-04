@@ -9738,6 +9738,32 @@ function openEmailAllFacultyWorkloadsModal() {
                 console.error(`Failed to email ${item.name}:`, err);
                 failedCount++;
                 if (statusCell) {
+                    statusCell.innerHTML = `<span class="inline-flex items-center text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider bg-rose-100 text-rose-700" title="${escapeHtml(err.message || 'Send failed')}">Failed</span>`;
+                }
+            }
+        }
+
+        if (progressLabel) {
+            progressLabel.innerText = failedCount > 0
+                ? `Completed: ${sentSuccessCount} sent, ${failedCount} failed.`
+                : `All ${sentSuccessCount} workload email(s) dispatched successfully!`;
+        }
+        if (progressPercent) progressPercent.innerText = '100%';
+        if (progressBar) progressBar.style.width = '100%';
+        if (sendBtn) {
+            sendBtn.disabled = false;
+            sendBtn.innerText = 'Done';
+            sendBtn.className = "px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow transition flex items-center gap-1.5 cursor-pointer";
+        }
+        showBanner(
+            failedCount > 0
+                ? `Batch email finished: ${sentSuccessCount} sent, ${failedCount} failed.`
+                : `Successfully emailed workloads to ${sentSuccessCount} faculty member(s)!`,
+            failedCount > 0 ? 'info' : 'success'
+        );
+    };
+}
+
 function openEmailSectionModal() {
     const sec = document.getElementById('view-section-select')?.value;
     if (!sec) {

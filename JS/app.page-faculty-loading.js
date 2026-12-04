@@ -457,19 +457,19 @@ function renderTimetableGrid() {
             <div class="grid grid-cols-[80px_repeat(7,minmax(0,1fr))] border-b border-slate-100 h-10 select-none relative z-0">
                 <div class="p-2 border-r border-slate-200 bg-slate-50 text-[10px] font-bold text-slate-500 text-center w-[80px] flex items-center justify-center sticky left-0 z-20">${startStr}</div>
                 ${Days.map(day => {
-                    const isPreferred = selectedProfessor && selectedProfessor.preferredTimes && isPreferredCalendarSlot(day, startStr, selectedProfessor.preferredTimes);
-                    const isSelectedCell = !currentLoadEditId && selectedDay === day && selectedTime === startStr;
-                    const cellHighlight = isSelectedCell
-                        ? 'bg-red-100/80 ring-2 ring-inset ring-[#7f0000]'
-                        : (isPreferred ? 'bg-amber-100/70 border-amber-300' : '');
-                    const title = isPreferred ? 'Preferred time for selected professor' : 'Click to select slot';
-                    return `
+            const isPreferred = selectedProfessor && selectedProfessor.preferredTimes && isPreferredCalendarSlot(day, startStr, selectedProfessor.preferredTimes);
+            const isSelectedCell = !currentLoadEditId && selectedDay === day && selectedTime === startStr;
+            const cellHighlight = isSelectedCell
+                ? 'bg-red-100/80 ring-2 ring-inset ring-[#7f0000]'
+                : (isPreferred ? 'bg-amber-100/70 border-amber-300' : '');
+            const title = isPreferred ? 'Preferred time for selected professor' : 'Click to select slot';
+            return `
                         <div onclick="selectCalendarCell('${day}', '${startStr}')" 
                              class="calendar-cell border-r border-slate-100 hover:bg-slate-50 transition-colors cursor-pointer flex items-center justify-center ${cellHighlight}"
                              title="${title}">
                         </div>
                     `;
-                }).join('')}
+        }).join('')}
             </div>
         `;
     });
