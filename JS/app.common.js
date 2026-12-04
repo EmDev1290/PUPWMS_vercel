@@ -6193,8 +6193,15 @@ function getPreferredSummary(faculty) {
 }
 
 function populateModalSubjects() {
-    const program = State.db.programs[State.activeProgram];
-    if (!program || !program.subjects) return;
+    const targetProgram = document.getElementById('ld-program')?.value || State.activeProgram;
+    const program = State.db.programs[targetProgram];
+    const subSelect = document.getElementById('ld-sub');
+    if (!program || !program.subjects) {
+        if (subSelect) {
+            subSelect.innerHTML = '<option disabled>No subjects available for this program</option>';
+        }
+        return;
+    }
 
     const selectedSec = document.getElementById('ld-sec')?.value || document.getElementById('load-section-selector')?.value;
     const selectedSemValue = document.getElementById('ld-semester')?.value || document.getElementById('load-semester-selector')?.value || '1';
@@ -6212,7 +6219,6 @@ function populateModalSubjects() {
 
     const sy = document.getElementById('sy-selector')?.value || State.db.schoolYears[0];
 
-    const subSelect = document.getElementById('ld-sub');
     if (subSelect) {
         const currentSubVal = subSelect.value;
         const professor = facultyRegistry.find(f => f.name === document.getElementById('ld-prof')?.value);
@@ -6233,8 +6239,9 @@ function populateModalSubjects() {
                     .filter(l =>
                         l.sub === sub.name &&
                         l.sec === selectedSec &&
+                        (!l.program || l.program === targetProgram) &&
                         l.sy === sy &&
-                        String(l.semester) === String(selectedSemValue) &&
+                        String(l.semester || '1') === String(selectedSemValue) &&
                         String(l.id) !== String(currentLoadEditId)
                     )
                     .reduce((total, l) => total + Number(l.units || 0), 0);
@@ -6249,8 +6256,19 @@ function populateModalSubjects() {
                 return `<option value="${escapeHtml(sub.name)}" data-units="${escapeHtml(sub.units)}" ${disabled}>${escapeHtml(label)}</option>`;
             }).join('')
             : '<option disabled>No subjects available for this semester</option>';
-        if (currentSubVal && filteredSubjects.some(sub => sub.name === currentSubVal)) {
+        const currentOption = currentSubVal
+            ? Array.from(subSelect.options).find(opt => opt.value === currentSubVal && !opt.disabled)
+            : null;
+        if (currentOption) {
             subSelect.value = currentSubVal;
+        } else {
+            const firstAvailable = Array.from(subSelect.options).find(opt => !opt.disabled);
+            if (firstAvailable) {
+                subSelect.value = firstAvailable.value;
+            }
+        }
+        if (typeof updateSelectedSubjectHours === 'function') {
+            updateSelectedSubjectHours();
         }
     }
 }
@@ -9720,24 +9738,6 @@ function openEmailAllFacultyWorkloadsModal() {
                 console.error(`Failed to email ${item.name}:`, err);
                 failedCount++;
                 if (statusCell) {
-                    statusCell.innerHTML = `<span class="inline-flex items-center text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider bg-red-100 text-red-700">Failed ✕</span>`;
-                }
-            }
-        }
-
-        if (progressLabel) progressLabel.innerText = `Dispatch complete! Successfully delivered to ${sentSuccessCount} faculty member(s).`;
-        if (sendBtn) {
-            sendBtn.innerText = 'All Sent!';
-            sendBtn.className = "px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold";
-        }
-
-        showBanner(`Successfully processed ${sentSuccessCount} faculty workload email(s)!`, 'success');
-        setTimeout(() => {
-            closeModal();
-        }, 1500);
-    };
-}
-
 function openEmailSectionModal() {
     const sec = document.getElementById('view-section-select')?.value;
     if (!sec) {
@@ -10270,16 +10270,16 @@ function getPageGuideCatalog() {
             tip: 'Deactivating a professor removes them from active scheduling to prevent accidental assignments.'
         },
         'faculty-loading': {
-            title: 'Faculty Loading (Interactive Scheduler)',
+            title: 'Faculty Loading (Professor-First Scheduler)',
             badge: 'Faculty Loading',
-            summary: 'Assign subjects, professors, rooms, and time slots to sections using the interactive Weekly Schedule Grid.',
+            summary: 'Load subjects per professor across programs and sections using the interactive Weekly Schedule Grid.',
             steps: [
-                { title: 'Select Scheduling Context', detail: 'At the top, choose the Academic Year, Program, Section, and Semester you want to schedule.' },
-                { title: 'Click an Empty Calendar Slot', detail: 'Click any open day & 30-minute time slot on the Weekly Schedule Grid (cells highlighted in light yellow indicate the selected professor\'s preferred times).' },
-                { title: 'Fill Assignment Details', detail: 'On the right panel, select Professor, Subject, Component Type (Lec / Lab / Lec/Lab), Load Type, Building, Room, and Hours.' },
-                { title: 'Apply, Edit, or Remove Load', detail: 'Click "Apply Load" to schedule (the system automatically checks room, professor, and section conflicts). Click any existing card on the grid to edit or remove it.' }
+                { title: 'Select Professor & Term', detail: 'At the top (matching Faculty Workloads), choose the Academic Year, Semester, Professor, and optional Program Filter.' },
+                { title: 'Click an Empty Calendar Slot', detail: 'Click any open day & 30-minute time slot on the professor\'s Weekly Schedule Grid (cells highlighted in light yellow indicate their preferred times).' },
+                { title: 'Fill Assignment Details', detail: 'On the right panel, choose the Program, Section, Subject, Component Type (Lec / Lab / Lec/Lab), Load Type, Building, Room, and Hours.' },
+                { title: 'Apply, Edit, or Remove Load', detail: 'Click "Apply Load" to schedule (the system automatically validates Lec/Lab hours, load caps, and professor/room/section conflicts). Click any existing card on the grid to edit or remove it.' }
             ],
-            tip: 'Color Legend: Green = Regular Load · Blue = Part-Time Load · Amber = Temporary Substitute · Orange = Bridging Subject.'
+            tip: 'The grid shows ALL of the selected professor\'s classes across every program & section, with live Regular / Part-Time / Total load counters at the top.'
         },
         'faculty-workloads': {
             title: 'Faculty Workloads & Email Distribution',
