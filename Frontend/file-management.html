@@ -85,7 +85,17 @@
             <div class="bg-white p-6 rounded-3xl shadow-sm border border-gray-100 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                 <div>
                     <h2 class="text-3xl font-bold text-gray-900">File Management</h2>
-                    
+                    <p class="text-xs text-slate-500 mt-1">Upload &amp; sync spreadsheets, retrieve imported (old) files, or export all updated (new) system files in one click.</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2.5">
+                    <button type="button" id="header-export-old-btn" onclick="exportAllOldFiles()" class="px-4 py-2.5 rounded-2xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold shadow-sm transition flex items-center gap-2">
+                        <i data-lucide="archive" class="w-4 h-4 text-amber-300"></i>
+                        <span>Export Old Files</span>
+                    </button>
+                    <button type="button" id="header-export-new-btn" onclick="exportAllNewFilesHandler()" class="px-4 py-2.5 rounded-2xl bg-[#7f0000] hover:bg-[#660000] text-white text-xs font-bold shadow-sm transition flex items-center gap-2">
+                        <i data-lucide="download" class="w-4 h-4 text-amber-300"></i>
+                        <span>Export All New Files</span>
+                    </button>
                 </div>
             </div>
 
@@ -137,16 +147,25 @@
 
                 </div>
 
-                <!-- Right: Active Sheets Registry List -->
+                <!-- Right: Active Sheets Registry List & Export Hub -->
                 <div class="lg:col-span-2 space-y-8">
                     
-                    <!-- File Inventory Table List -->
+                    <!-- Export Old Files / Spreadsheet Directory Card -->
                     <div class="bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden">
-                        <div class="p-6 border-b border-slate-100 flex items-center justify-between">
-                            <h3 class="text-lg font-bold text-slate-800 flex items-center gap-2">
-                                <i data-lucide="folder-open" class="w-5 h-5 text-yellow-500"></i>Spreadsheet Directory
-                            </h3>
-                            <span id="files-count-badge" class="bg-slate-100 text-slate-600 text-xs font-semibold px-2.5 py-1 rounded-full">0 Files</span>
+                        <div class="p-6 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <h3 class="text-lg font-bold text-slate-800 flex items-center gap-2">
+                                    <i data-lucide="folder-open" class="w-5 h-5 text-yellow-500"></i>Spreadsheet Directory (Old / Imported Files)
+                                </h3>
+                                <p class="text-xs text-slate-400 mt-0.5">Download any original imported spreadsheet or export all imported files at once.</p>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <span id="files-count-badge" class="bg-slate-100 text-slate-600 text-xs font-semibold px-2.5 py-1 rounded-full">0 Files</span>
+                                <button type="button" id="btn-export-all-old" onclick="exportAllOldFiles()" class="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-xs">
+                                    <i data-lucide="download-cloud" class="w-3.5 h-3.5 text-amber-300"></i>
+                                    <span>Export Old Files (.ZIP)</span>
+                                </button>
+                            </div>
                         </div>
                         
                         <div class="overflow-x-auto">
@@ -168,6 +187,106 @@
                                     </tr>
                                 </tbody>
                             </table>
+                        </div>
+                    </div>
+
+                    <!-- Export New Files (Live Updated System Files) Card -->
+                    <div class="bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden relative">
+                        <div class="p-6 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-gradient-to-r from-emerald-50/60 via-white to-white">
+                            <div>
+                                <h3 class="text-lg font-bold text-slate-800 flex items-center gap-2">
+                                    <i data-lucide="file-check-2" class="w-5 h-5 text-emerald-600"></i>Export New Files (Updated System Spreadsheets)
+                                </h3>
+                                <p class="text-xs text-slate-500 mt-0.5">Generate and download all live Excel workbooks created and updated inside the system in one click.</p>
+                            </div>
+                            <button type="button" id="btn-export-all-new" onclick="exportAllNewFilesHandler()" class="flex-shrink-0 px-5 py-2.5 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-md shadow-emerald-900/10 transition flex items-center justify-center gap-2">
+                                <i data-lucide="package-check" class="w-4 h-4"></i>
+                                <span id="btn-export-all-new-label">One-Click Export All New Files (.ZIP)</span>
+                            </button>
+                        </div>
+
+                        <div class="p-6 space-y-5">
+                            <!-- Term Filter for New Files Export -->
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50 border border-slate-200/80 rounded-2xl p-4">
+                                <div>
+                                    <label for="export-new-sy" class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Academic Year</label>
+                                    <select id="export-new-sy" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-red-900 outline-none focus:ring-2 focus:ring-[#7f0000]/20"></select>
+                                </div>
+                                <div>
+                                    <label for="export-new-semester" class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Semester</label>
+                                    <select id="export-new-semester" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-red-900 outline-none focus:ring-2 focus:ring-[#7f0000]/20">
+                                        <option value="All">All Semesters</option>
+                                        <option value="1">1st Semester</option>
+                                        <option value="2">2nd Semester</option>
+                                        <option value="3">Summer Term</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <!-- Live Status Bar for Export Progress -->
+                            <div id="export-new-status-bar" class="hidden rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800 flex items-center gap-2">
+                                <i data-lucide="loader" class="w-4 h-4 animate-spin text-emerald-600 flex-shrink-0"></i>
+                                <span id="export-new-status-text">Preparing Excel files...</span>
+                            </div>
+
+                            <!-- Individual New System Files Quick-Download Grid -->
+                            <div>
+                                <div class="flex items-center justify-between mb-2.5">
+                                    <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Included Updated System Files (Click any to download individually)</span>
+                                    <span id="new-files-live-summary" class="text-[11px] font-semibold text-slate-500"></span>
+                                </div>
+                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <button type="button" onclick="exportIndividualNewFile('workload_summary')" class="text-left p-3.5 rounded-2xl border border-slate-200 bg-white hover:border-emerald-400 hover:bg-emerald-50/40 transition flex items-center justify-between gap-3 group">
+                                        <div class="min-w-0">
+                                            <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-900 truncate">Faculty Workload &amp; Rates Summary</div>
+                                            <div class="text-[11px] text-slate-400 mt-0.5">All faculty loads &amp; daily rates (One Sheet)</div>
+                                        </div>
+                                        <i data-lucide="download" class="w-4 h-4 text-slate-400 group-hover:text-emerald-700 flex-shrink-0"></i>
+                                    </button>
+                                    <button type="button" onclick="exportIndividualNewFile('faculty_workloads')" class="text-left p-3.5 rounded-2xl border border-slate-200 bg-white hover:border-emerald-400 hover:bg-emerald-50/40 transition flex items-center justify-between gap-3 group">
+                                        <div class="min-w-0">
+                                            <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-900 truncate">All Faculty Workloads</div>
+                                            <div class="text-[11px] text-slate-400 mt-0.5">Individual timetable sheet per professor</div>
+                                        </div>
+                                        <i data-lucide="download" class="w-4 h-4 text-slate-400 group-hover:text-emerald-700 flex-shrink-0"></i>
+                                    </button>
+                                    <button type="button" onclick="exportIndividualNewFile('faculty_profiles')" class="text-left p-3.5 rounded-2xl border border-slate-200 bg-white hover:border-emerald-400 hover:bg-emerald-50/40 transition flex items-center justify-between gap-3 group">
+                                        <div class="min-w-0">
+                                            <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-900 truncate">Faculty Profiles (All Programs)</div>
+                                            <div class="text-[11px] text-slate-400 mt-0.5">Updated roster, emails &amp; subjects loaded</div>
+                                        </div>
+                                        <i data-lucide="download" class="w-4 h-4 text-slate-400 group-hover:text-emerald-700 flex-shrink-0"></i>
+                                    </button>
+                                    <button type="button" onclick="exportIndividualNewFile('course_curriculum')" class="text-left p-3.5 rounded-2xl border border-slate-200 bg-white hover:border-emerald-400 hover:bg-emerald-50/40 transition flex items-center justify-between gap-3 group">
+                                        <div class="min-w-0">
+                                            <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-900 truncate">Course Curriculum &amp; Offerings</div>
+                                            <div class="text-[11px] text-slate-400 mt-0.5">All programs, Lec/Lab hours &amp; schedules</div>
+                                        </div>
+                                        <i data-lucide="download" class="w-4 h-4 text-slate-400 group-hover:text-emerald-700 flex-shrink-0"></i>
+                                    </button>
+                                    <button type="button" onclick="exportIndividualNewFile('section_timetables')" class="text-left p-3.5 rounded-2xl border border-slate-200 bg-white hover:border-emerald-400 hover:bg-emerald-50/40 transition flex items-center justify-between gap-3 group">
+                                        <div class="min-w-0">
+                                            <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-900 truncate">All Section Timetables</div>
+                                            <div class="text-[11px] text-slate-400 mt-0.5">Weekly class grids for every section</div>
+                                        </div>
+                                        <i data-lucide="download" class="w-4 h-4 text-slate-400 group-hover:text-emerald-700 flex-shrink-0"></i>
+                                    </button>
+                                    <button type="button" onclick="exportIndividualNewFile('room_schedules')" class="text-left p-3.5 rounded-2xl border border-slate-200 bg-white hover:border-emerald-400 hover:bg-emerald-50/40 transition flex items-center justify-between gap-3 group">
+                                        <div class="min-w-0">
+                                            <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-900 truncate">All Room Schedules</div>
+                                            <div class="text-[11px] text-slate-400 mt-0.5">Weekly room occupancy by building</div>
+                                        </div>
+                                        <i data-lucide="download" class="w-4 h-4 text-slate-400 group-hover:text-emerald-700 flex-shrink-0"></i>
+                                    </button>
+                                    <button type="button" onclick="exportIndividualNewFile('program_schedules')" class="sm:col-span-2 text-left p-3.5 rounded-2xl border border-slate-200 bg-white hover:border-emerald-400 hover:bg-emerald-50/40 transition flex items-center justify-between gap-3 group">
+                                        <div class="min-w-0">
+                                            <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-900 truncate">All Program Schedules</div>
+                                            <div class="text-[11px] text-slate-400 mt-0.5">Master weekly schedules grouped per degree program</div>
+                                        </div>
+                                        <i data-lucide="download" class="w-4 h-4 text-slate-400 group-hover:text-emerald-700 flex-shrink-0"></i>
+                                    </button>
+                                </div>
+                            </div>
                         </div>
                     </div>
 
@@ -195,11 +314,16 @@
 
     <!-- Standard JS files -->
     <script src="../JS/tempDatabase.js"></script>
-    <script src="../JS/app.common.js?v=20261204-fix2"></script>
+    <script src="../JS/app.common.js?v=20261209-fm-export"></script>
     <script src="../JS/app.modal.js?v=20261202-rt-sync"></script>
+    <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+    <script src="../JS/app.excel-export.js?v=20261209-fm-export"></script>
     
     <!-- Local Page Controller Module -->
     <script>
+        window._cachedSystemFiles = [];
+
         document.addEventListener('DOMContentLoaded', () => {
             loadFilesList();
             initDropzone();
@@ -209,7 +333,31 @@
             if (lastSync) {
                 document.getElementById('last-sync-time').textContent = lastSync;
             }
+
+            if (window.State && window.State.isLoaded) {
+                populateExportNewControls();
+            } else {
+                document.addEventListener('appStateLoaded', populateExportNewControls);
+            }
         });
+
+        function populateExportNewControls() {
+            const sySelect = document.getElementById('export-new-sy');
+            if (sySelect && window.State?.db?.schoolYears) {
+                const years = State.db.schoolYears.length ? State.db.schoolYears : ['AY 2025-2026'];
+                const activeSy = localStorage.getItem('activeAcademicYear') || years[0];
+                sySelect.innerHTML = years.map(sy => `<option value="${escapeHtml(sy)}">${escapeHtml(sy)}</option>`).join('');
+                sySelect.value = years.includes(activeSy) ? activeSy : years[0];
+            }
+
+            const summaryEl = document.getElementById('new-files-live-summary');
+            if (summaryEl && window.State?.db) {
+                const profCount = Array.isArray(window.facultyRegistry) ? window.facultyRegistry.length : 0;
+                const progCount = Object.keys(State.db.programs || {}).length;
+                const loadCount = Array.isArray(State.db.loads) ? State.db.loads.length : 0;
+                summaryEl.textContent = `${profCount} Faculty · ${progCount} Programs · ${loadCount} Scheduled Loads`;
+            }
+        }
 
         async function parseApiJson(res) {
             const rawText = await res.text();
@@ -230,8 +378,9 @@
                 const res = await fetch('/api/system-files');
                 const data = await parseApiJson(res);
                 if (res.ok && data.success) {
-                    badge.textContent = `${data.files.length} Files`;
-                    if (data.files.length === 0) {
+                    window._cachedSystemFiles = Array.isArray(data.files) ? data.files : [];
+                    badge.textContent = `${window._cachedSystemFiles.length} Files`;
+                    if (window._cachedSystemFiles.length === 0) {
                         tbody.innerHTML = `
                             <tr>
                                 <td colspan="4" class="py-12 text-center text-slate-400">
@@ -241,7 +390,7 @@
                             </tr>
                         `;
                     } else {
-                        tbody.innerHTML = data.files.map(file => {
+                        tbody.innerHTML = window._cachedSystemFiles.map(file => {
                             const date = new Date(file.mtime).toLocaleString();
                             const sizeKb = (file.size / 1024).toFixed(1) + ' KB';
                             const safeName = typeof escapeHtml === 'function' ? escapeHtml(file.name) : file.name;
@@ -254,14 +403,22 @@
                                     <td class="py-4 px-6 text-right font-medium text-slate-600">${sizeKb}</td>
                                     <td class="py-4 px-6 text-slate-500 text-xs">${date}</td>
                                     <td class="py-4 px-6 text-center">
-                                        <button type="button" data-delete-file="${safeName}" class="text-red-500 hover:text-red-700 hover:bg-red-50 p-1.5 rounded-lg transition-all" title="Delete File">
-                                            <i data-lucide="trash-2" class="w-4 h-4"></i>
-                                        </button>
+                                        <div class="inline-flex items-center justify-center gap-1">
+                                            <button type="button" data-download-file="${safeName}" class="text-blue-600 hover:text-blue-800 hover:bg-blue-50 p-1.5 rounded-lg transition-all" title="Download Imported (Old) File">
+                                                <i data-lucide="download" class="w-4 h-4"></i>
+                                            </button>
+                                            <button type="button" data-delete-file="${safeName}" class="text-red-500 hover:text-red-700 hover:bg-red-50 p-1.5 rounded-lg transition-all" title="Delete File">
+                                                <i data-lucide="trash-2" class="w-4 h-4"></i>
+                                            </button>
+                                        </div>
                                     </td>
                                 </tr>
                             `;
                         }).join('');
 
+                        tbody.querySelectorAll('[data-download-file]').forEach(btn => {
+                            btn.addEventListener('click', () => downloadOldFile(btn.getAttribute('data-download-file')));
+                        });
                         tbody.querySelectorAll('[data-delete-file]').forEach(btn => {
                             btn.addEventListener('click', () => deleteFile(btn.getAttribute('data-delete-file')));
                         });
@@ -281,6 +438,161 @@
                     </tr>
                 `;
                 lucide.createIcons();
+            }
+        }
+
+        // Retrieve / download a single imported (old) spreadsheet
+        async function downloadOldFile(filename) {
+            if (!filename) return;
+            try {
+                showBanner(`Retrieving imported file "${filename}"...`, 'info', 2500);
+                const res = await fetch(`/api/download-system-file/${encodeURIComponent(filename)}`);
+                if (!res.ok) {
+                    const errData = await res.json().catch(() => ({}));
+                    throw new Error(errData.error || `HTTP ${res.status}`);
+                }
+                const blob = await res.blob();
+                const link = document.createElement('a');
+                const url = URL.createObjectURL(blob);
+                link.href = url;
+                link.download = filename;
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1500);
+                showBanner(`Downloaded imported file "${filename}".`, 'success');
+            } catch (err) {
+                console.error('Download old file error:', err);
+                showBanner(`Unable to download "${filename}": ${err.message || 'Server error'}`, 'error');
+            }
+        }
+
+        // Retrieve / export ALL imported (old) spreadsheets in one click
+        async function exportAllOldFiles() {
+            const files = Array.isArray(window._cachedSystemFiles) ? window._cachedSystemFiles : [];
+            if (!files.length) {
+                showBanner('No imported (old) spreadsheets found in the directory to export.', 'error');
+                return;
+            }
+            if (files.length === 1) {
+                return downloadOldFile(files[0].name);
+            }
+
+            const btns = [
+                document.getElementById('btn-export-all-old'),
+                document.getElementById('header-export-old-btn')
+            ].filter(Boolean);
+            btns.forEach(b => { b.disabled = true; b.classList.add('opacity-60', 'cursor-wait'); });
+
+            try {
+                showBanner(`Packaging ${files.length} imported (old) files...`, 'info', 4000);
+                const fetched = [];
+                for (const file of files) {
+                    const res = await fetch(`/api/download-system-file/${encodeURIComponent(file.name)}`);
+                    if (!res.ok) continue;
+                    const buffer = await res.arrayBuffer();
+                    fetched.push({ name: file.name, buffer });
+                }
+
+                if (!fetched.length) {
+                    throw new Error('Could not retrieve any imported files from the server.');
+                }
+
+                const dateStamp = new Date().toISOString().split('T')[0];
+                if (typeof JSZip !== 'undefined') {
+                    const zip = new JSZip();
+                    fetched.forEach(item => zip.file(item.name, item.buffer));
+                    const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+                    const zipName = `PUP_PQ_Old_Imported_Files_${dateStamp}.zip`;
+                    const link = document.createElement('a');
+                    const url = URL.createObjectURL(zipBlob);
+                    link.href = url;
+                    link.download = zipName;
+                    document.body.appendChild(link);
+                    link.click();
+                    link.remove();
+                    setTimeout(() => URL.revokeObjectURL(url), 1500);
+                    showBanner(`Exported ${fetched.length} imported (old) file(s) into ${zipName}!`, 'success');
+                } else {
+                    for (const item of fetched) {
+                        const blob = new Blob([item.buffer]);
+                        const link = document.createElement('a');
+                        const url = URL.createObjectURL(blob);
+                        link.href = url;
+                        link.download = item.name;
+                        document.body.appendChild(link);
+                        link.click();
+                        link.remove();
+                        setTimeout(() => URL.revokeObjectURL(url), 1500);
+                        await new Promise(r => setTimeout(r, 250));
+                    }
+                    showBanner(`Downloaded ${fetched.length} imported (old) file(s)!`, 'success');
+                }
+            } catch (err) {
+                console.error('Export all old files error:', err);
+                showBanner(`Failed to export old files: ${err.message || 'Server error'}`, 'error');
+            } finally {
+                btns.forEach(b => { b.disabled = false; b.classList.remove('opacity-60', 'cursor-wait'); });
+            }
+        }
+
+        function getSelectedNewExportOptions() {
+            const schoolYear = document.getElementById('export-new-sy')?.value || window.State?.db?.schoolYears?.[0] || 'AY 2025-2026';
+            const semester = document.getElementById('export-new-semester')?.value || 'All';
+            return { schoolYear, semester };
+        }
+
+        // Export a single updated (new) system Excel file
+        async function exportIndividualNewFile(fileKey) {
+            if (typeof window.exportSingleNewSystemFile !== 'function') {
+                showBanner('Excel export module is still loading. Please try again.', 'error');
+                return;
+            }
+            const opts = getSelectedNewExportOptions();
+            await window.exportSingleNewSystemFile(fileKey, opts);
+        }
+
+        // One-click export ALL updated (new) system Excel files into a single ZIP
+        async function exportAllNewFilesHandler() {
+            if (typeof window.exportAllNewSystemFilesZip !== 'function') {
+                showBanner('Excel export module is still loading. Please try again.', 'error');
+                return;
+            }
+
+            const btns = [
+                document.getElementById('btn-export-all-new'),
+                document.getElementById('header-export-new-btn')
+            ].filter(Boolean);
+            const labelEl = document.getElementById('btn-export-all-new-label');
+            const statusBar = document.getElementById('export-new-status-bar');
+            const statusText = document.getElementById('export-new-status-text');
+
+            btns.forEach(b => { b.disabled = true; b.classList.add('opacity-60', 'cursor-wait'); });
+            if (labelEl) labelEl.textContent = 'Generating All Files...';
+            if (statusBar) statusBar.classList.remove('hidden');
+
+            try {
+                // Ensure latest live state from cloud before exporting
+                if (typeof loadSavedState === 'function') {
+                    if (statusText) statusText.textContent = 'Syncing latest system data...';
+                    await loadSavedState();
+                    populateExportNewControls();
+                }
+
+                const opts = getSelectedNewExportOptions();
+                await window.exportAllNewSystemFilesZip({
+                    ...opts,
+                    onProgress: (msg) => {
+                        if (statusText) statusText.textContent = msg;
+                    }
+                });
+            } catch (err) {
+                console.error('One-click export all new files failed:', err);
+                showBanner(`Export failed: ${err.message || 'Unable to generate files'}`, 'error');
+            } finally {
+                btns.forEach(b => { b.disabled = false; b.classList.remove('opacity-60', 'cursor-wait'); });
+                if (labelEl) labelEl.textContent = 'One-Click Export All New Files (.ZIP)';
+                if (statusBar) statusBar.classList.add('hidden');
             }
         }
 
@@ -411,6 +723,7 @@
                     try {
                         if (typeof loadSavedState === 'function') await loadSavedState();
                         if (typeof persistState === 'function') await persistState();
+                        populateExportNewControls();
                     } catch (syncStateErr) {
                         console.warn('Post-scan state refresh warning:', syncStateErr);
                     }

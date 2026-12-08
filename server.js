@@ -9,7 +9,7 @@ const xlsx = require('xlsx');
 require('dotenv').config();
 
 const app = express();
-app.use(cors());
+app.use(cors({ exposedHeaders: ['Content-Disposition'] }));
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ limit: '2mb', extended: true }));
 
@@ -128,6 +128,33 @@ app.delete('/api/delete-system-file', (req, res) => {
         }
     } catch (err) {
         console.error('Delete system file error:', err);
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// 3.5. GET /api/download-system-file/:filename: Retrieve/Download an imported (old) Excel or ODS file
+app.get('/api/download-system-file/:filename', (req, res) => {
+    try {
+        const rawFilename = req.params?.filename;
+        if (!rawFilename) return res.status(400).json({ error: 'Missing filename' });
+        const safeFilename = path.basename(decodeURIComponent(String(rawFilename)));
+        if (!safeFilename || (!safeFilename.toLowerCase().endsWith('.xlsx') && !safeFilename.toLowerCase().endsWith('.ods'))) {
+            return res.status(400).json({ error: 'Only .xlsx and .ods files can be downloaded' });
+        }
+        const dir = path.join(__dirname, 'System_content_info');
+        const filePath = path.join(dir, safeFilename);
+        if (!fs.existsSync(filePath)) {
+            return res.status(404).json({ error: 'Imported file not found on server' });
+        }
+        res.setHeader('Cache-Control', 'no-cache');
+        res.download(filePath, safeFilename, (err) => {
+            if (err && !res.headersSent) {
+                console.error('Download system file error:', err);
+                res.status(500).json({ error: 'Failed to download file' });
+            }
+        });
+    } catch (err) {
+        console.error('Download system file error:', err);
         res.status(500).json({ error: err.message });
     }
 });

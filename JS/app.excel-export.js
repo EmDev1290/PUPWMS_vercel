@@ -19,9 +19,22 @@
         return String(value || 'Export').replace(/[^a-z0-9_-]+/gi, '_').replace(/^_|_$/g, '') || 'Export';
     }
 
+    let _exportContextOverride = null;
+    let _zipCaptureTarget = null;
+
+    function notifyBanner(message, type = 'info') {
+        if (_zipCaptureTarget) return;
+        if (typeof showBanner === 'function') showBanner(message, type);
+    }
+
     function selectedContext() {
-        const schoolYear = document.getElementById('sy-selector')?.value || State.db.schoolYears?.[0] || 'Academic Year';
-        const semester = document.getElementById('semester-selector')?.value || 'All';
+        const schoolYear = _exportContextOverride?.schoolYear
+            || document.getElementById('sy-selector')?.value
+            || State.db.schoolYears?.[0]
+            || 'Academic Year';
+        const semester = _exportContextOverride?.semester
+            || document.getElementById('semester-selector')?.value
+            || 'All';
         const semesterLabel = semester === '1' ? 'First Semester'
             : semester === '2' ? 'Second Semester'
                 : semester === '3' || semester === 'Summer' ? 'Summer Term'
@@ -481,6 +494,15 @@
     }
 
     function saveWorkbook(workbook, filename) {
+        if (_zipCaptureTarget) {
+            const target = _zipCaptureTarget;
+            const finalName = `${safeFilename(filename)}.xlsx`;
+            target.push({
+                filename: finalName,
+                promise: workbook.xlsx.writeBuffer()
+            });
+            return;
+        }
         workbook.xlsx.writeBuffer().then(buffer => {
             const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
             const link = document.createElement('a');
@@ -688,7 +710,7 @@
 
         const allFaculty = Array.isArray(facultyRegistry) ? facultyRegistry : [];
         if (!allFaculty.length) {
-            return showBanner('No faculty profiles found to export.', 'error');
+            return notifyBanner('No faculty profiles found to export.', 'error');
         }
 
         const workbook = new ExcelJS.Workbook();
@@ -1158,7 +1180,7 @@
         // Save
         const fileName = `Faculty_Workload_and_Rates_Summary_${safeFilename(context.schoolYear)}_${new Date().toISOString().split('T')[0]}`;
         saveWorkbook(workbook, fileName);
-        showBanner('Faculty workload & rates summary report (one sheet) exported successfully.', 'success');
+        notifyBanner('Faculty workload & rates summary report (one sheet) exported successfully.', 'success');
     }
 
     function renderFacultyRosterProgramOptions() {
@@ -1247,7 +1269,7 @@
         const loads = filteredLoads(load => load.sy === context.schoolYear
             && (buildingFilter === 'All' || roomBuildingName(load) === (buildingFilter === 'Main Building' ? 'Old Building' : buildingFilter))
             && isMatchingSemester(load, context.semester));
-        if (!loads.length) return showBanner('No room timetable data found for the selected filters.', 'error');
+        if (!loads.length) return notifyBanner('No room timetable data found for the selected filters.', 'error');
 
         const groupedSchedules = new Map();
         loads.forEach(load => {
@@ -1298,7 +1320,7 @@
         await resolveSignatories();
         const context = selectedContext();
         const loads = filteredLoads(load => load.sy === context.schoolYear && isMatchingSemester(load, context.semester));
-        if (!loads.length) return showBanner('No faculty loading data found for the selected filters.', 'error');
+        if (!loads.length) return notifyBanner('No faculty loading data found for the selected filters.', 'error');
 
         const groupedSchedules = new Map();
         loads.forEach(load => {
@@ -1365,7 +1387,7 @@
         await resolveSignatories();
         const context = selectedContext();
         const loads = filteredLoads(load => load.sy === context.schoolYear && isMatchingSemester(load, context.semester));
-        if (!loads.length) return showBanner('No section timetable data found for the selected filters.', 'error');
+        if (!loads.length) return notifyBanner('No section timetable data found for the selected filters.', 'error');
 
         const groupedSchedules = new Map();
         loads.forEach(load => {
@@ -1648,7 +1670,7 @@
     function exportFacultyProfileExcel(programFilter) {
         if (!ensureExcelJS()) return;
         const allFaculty = Array.isArray(facultyRegistry) ? facultyRegistry : [];
-        if (!allFaculty.length) return showBanner('No faculty profiles found.', 'error');
+        if (!allFaculty.length) return notifyBanner('No faculty profiles found.', 'error');
 
         const selectedId = document.getElementById('faculty-profile-select')?.value;
         if (!programFilter && selectedId) {
@@ -1673,10 +1695,20 @@
                 byProgram[prog].push(f);
             });
             const programNames = Object.keys(byProgram).sort();
-            if (programNames.length === 0) return showBanner('No faculty data found.', 'error');
+            if (programNames.length === 0) return notifyBanner('No faculty data found.', 'error');
+            const usedSheetNames = new Set();
             programNames.forEach(prog => {
                 const list = byProgram[prog].slice().sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-                buildFacultyProfileSheet(workbook, list, `${prog} Department`, prog);
+                const baseSheet = String(prog || 'General').replace(/[\\/*?:\[\]]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 31) || 'General';
+                let sheetName = baseSheet;
+                let suffix = 2;
+                while (usedSheetNames.has(sheetName.toLowerCase())) {
+                    const ending = ` (${suffix})`;
+                    sheetName = `${baseSheet.slice(0, 31 - ending.length)}${ending}`;
+                    suffix += 1;
+                }
+                usedSheetNames.add(sheetName.toLowerCase());
+                buildFacultyProfileSheet(workbook, list, `${prog} Department`, sheetName);
             });
             saveWorkbook(workbook, `Faculty_Profile_All_Programs_${new Date().toISOString().split('T')[0]}`);
         } else {
@@ -1960,11 +1992,12 @@
         const allProgramKeys = Object.keys(State.db.programs || {});
 
         if (isAll) {
-            if (allProgramKeys.length === 0) return showBanner('No programs found.', 'error');
+            if (allProgramKeys.length === 0) return notifyBanner('No programs found.', 'error');
             allProgramKeys.sort().forEach(name => {
                 buildCurriculumSheet(workbook, name, false);
                 buildCurriculumSheet(workbook, name, true);
             });
+            if (workbook.worksheets.length === 0) return notifyBanner('No curriculum subjects found to export.', 'error');
             saveWorkbook(workbook, `Course_Curriculum_All_Programs_${new Date().toISOString().split('T')[0]}`);
         } else {
             // Case-insensitive key resolution
@@ -1976,6 +2009,153 @@
             buildCurriculumSheet(workbook, resolvedKey, true);
             saveWorkbook(workbook, `Course_Curriculum_${safeFilename(resolvedKey)}_${new Date().toISOString().split('T')[0]}`);
         }
+    }
+
+    async function exportSingleNewSystemFile(fileKey, options = {}) {
+        if (!ensureExcelJS()) return false;
+        const prevOverride = _exportContextOverride;
+        if (options.schoolYear || options.semester) {
+            _exportContextOverride = {
+                schoolYear: options.schoolYear || State.db.schoolYears?.[0] || 'Academic Year',
+                semester: options.semester || 'All'
+            };
+        }
+        try {
+            switch (fileKey) {
+                case 'workload_summary':
+                    await exportFacultyWorkloadSummarySheet();
+                    break;
+                case 'faculty_workloads':
+                    await exportFacultyWorkloadReport();
+                    break;
+                case 'faculty_profiles':
+                    await exportFacultyProfileExcel('All');
+                    break;
+                case 'course_curriculum':
+                    await exportProgramCurriculum('All');
+                    break;
+                case 'section_timetables':
+                    await exportAllSectionTimetables();
+                    break;
+                case 'room_schedules':
+                    await exportAllRoomSchedules();
+                    break;
+                case 'program_schedules':
+                    await exportAllProgramSchedules();
+                    break;
+                default:
+                    if (typeof showBanner === 'function') showBanner('Unknown export file type.', 'error');
+                    return false;
+            }
+            return true;
+        } finally {
+            _exportContextOverride = prevOverride;
+        }
+    }
+
+    async function exportAllNewSystemFilesZip(options = {}) {
+        if (!ensureExcelJS()) return { success: false, count: 0, filenames: [] };
+        await resolveSignatories();
+
+        const schoolYear = options.schoolYear || document.getElementById('sy-selector')?.value || State.db.schoolYears?.[0] || 'AY_2025-2026';
+        const semester = options.semester || 'All';
+        const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
+
+        const generators = [
+            { label: 'Faculty Workload & Rates Summary', run: () => exportFacultyWorkloadSummarySheet() },
+            { label: 'All Faculty Workloads', run: () => exportFacultyWorkloadReport() },
+            { label: 'Faculty Profiles (All Programs)', run: () => exportFacultyProfileExcel('All') },
+            { label: 'Course Curriculum (All Programs)', run: () => exportProgramCurriculum('All') },
+            { label: 'All Section Timetables', run: () => exportAllSectionTimetables() },
+            { label: 'All Room Schedules', run: () => exportAllRoomSchedules() },
+            { label: 'All Program Schedules', run: () => exportAllProgramSchedules() }
+        ];
+
+        const captured = [];
+        const prevCapture = _zipCaptureTarget;
+        const prevOverride = _exportContextOverride;
+        _zipCaptureTarget = captured;
+        _exportContextOverride = { schoolYear, semester };
+
+        try {
+            for (let i = 0; i < generators.length; i++) {
+                const item = generators[i];
+                if (onProgress) onProgress(`Generating ${item.label} (${i + 1}/${generators.length})...`);
+                try {
+                    await item.run();
+                } catch (genErr) {
+                    console.warn(`Skipped ${item.label} during batch export:`, genErr);
+                }
+            }
+        } finally {
+            _zipCaptureTarget = prevCapture;
+            _exportContextOverride = prevOverride;
+        }
+
+        if (!captured.length) {
+            if (typeof showBanner === 'function') showBanner('No system data available to export.', 'error');
+            return { success: false, count: 0, filenames: [] };
+        }
+
+        if (onProgress) onProgress(`Packaging ${captured.length} Excel files...`);
+        const resolvedFiles = await Promise.all(captured.map(async entry => ({
+            filename: entry.filename,
+            buffer: await entry.promise
+        })));
+
+        const dateStamp = new Date().toISOString().split('T')[0];
+        const semTag = semester === '1' ? '1stSem' : semester === '2' ? '2ndSem' : semester === '3' ? 'Summer' : 'AllSem';
+
+        if (typeof JSZip !== 'undefined') {
+            const zip = new JSZip();
+            const seenNames = new Set();
+            resolvedFiles.forEach(({ filename, buffer }) => {
+                let uniqueName = filename;
+                let idx = 2;
+                while (seenNames.has(uniqueName.toLowerCase())) {
+                    uniqueName = filename.replace(/\.xlsx$/i, `_${idx}.xlsx`);
+                    idx += 1;
+                }
+                seenNames.add(uniqueName.toLowerCase());
+                zip.file(uniqueName, buffer);
+            });
+
+            const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+            const zipName = `PUP_PQ_New_System_Files_${safeFilename(schoolYear)}_${semTag}_${dateStamp}.zip`;
+            const link = document.createElement('a');
+            const downloadUrl = URL.createObjectURL(zipBlob);
+            link.href = downloadUrl;
+            link.download = zipName;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(downloadUrl), 1500);
+
+            if (typeof showBanner === 'function') {
+                showBanner(`Exported ${resolvedFiles.length} updated system Excel file(s) into ${zipName}!`, 'success');
+            }
+            return { success: true, count: resolvedFiles.length, filenames: resolvedFiles.map(f => f.filename), zipName };
+        }
+
+        // Fallback if JSZip CDN is blocked: trigger staggered direct .xlsx downloads
+        for (let i = 0; i < resolvedFiles.length; i++) {
+            const { filename, buffer } = resolvedFiles[i];
+            const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+            const link = document.createElement('a');
+            const downloadUrl = URL.createObjectURL(blob);
+            link.href = downloadUrl;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(downloadUrl), 1500);
+            await new Promise(resolve => setTimeout(resolve, 250));
+        }
+
+        if (typeof showBanner === 'function') {
+            showBanner(`Exported ${resolvedFiles.length} updated system Excel file(s)!`, 'success');
+        }
+        return { success: true, count: resolvedFiles.length, filenames: resolvedFiles.map(f => f.filename) };
     }
 
     window.exportFacultyWorkload = exportFacultyWorkload;
@@ -1992,6 +2172,8 @@
     window.exportFacultyProfileExcel = exportFacultyProfileExcel;
     window.exportProgramCurriculum = exportProgramCurriculum;
     window.exportFacultyWorkloadSummarySheet = exportFacultyWorkloadSummarySheet;
+    window.exportSingleNewSystemFile = exportSingleNewSystemFile;
+    window.exportAllNewSystemFilesZip = exportAllNewSystemFilesZip;
 
     function renderExportProgramMenus() {
         renderFacultyRosterProgramOptions();

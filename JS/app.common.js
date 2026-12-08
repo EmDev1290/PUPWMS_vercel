@@ -10353,15 +10353,16 @@ function getPageGuideCatalog() {
             tip: 'Rooms added here appear immediately in Faculty Loading and Room Schedules.'
         },
         'file-management': {
-            title: 'File Management & Database Sync',
+            title: 'File Management, Sync & Bulk Export',
             badge: 'File Management',
-            summary: 'Upload official Excel (.xlsx) or OpenDocument (.ods) spreadsheets and synchronize Rooms, Faculty Profiles, and Course Offerings into the database.',
+            summary: 'Upload Excel/ODS spreadsheets, sync them into the database, retrieve original imported (old) files, or export all updated (new) system Excel files in one click.',
             steps: [
                 { title: 'Upload Spreadsheets', detail: 'Drag & drop or click the Upload area to add Room Assignment, Faculty Profile, or Course Offering spreadsheets (.xlsx / .ods).' },
-                { title: 'Manage Existing Files', detail: 'Review files in the Spreadsheet Directory and click the trash icon to remove outdated files.' },
+                { title: 'Retrieve Old (Imported) Files', detail: 'Click the blue Download icon on any row in Spreadsheet Directory to retrieve an original imported file, or click "Export Old Files (.ZIP)" to download all imported files at once.' },
+                { title: 'One-Click Export All New Files', detail: 'Select Academic Year and Semester in "Export New Files" and click "One-Click Export All New Files (.ZIP)" to download all updated system reports (Workloads, Rates, Profiles, Curricula, Section Timetables, Room & Program Schedules) in one ZIP, or click any individual card.' },
                 { title: 'Scan and Sync Database', detail: 'Click "Scan and Sync Database" to parse active spreadsheets and update Rooms, Faculty, Sections, and Subjects in the cloud database.' }
             ],
-            tip: 'Scanning preserves your existing Faculty Loading class schedules and manually saved faculty emails.'
+            tip: 'Scanning preserves your existing Faculty Loading class schedules and manually saved faculty emails, and One-Click Export always pulls the latest live cloud data first.'
         }
     };
 }
