@@ -46,6 +46,9 @@ router.delete('/emails/:id', verifyToken, requireAcademicHead, apiController.del
 router.get('/users', verifyToken, requireAcademicHead, apiController.getUsers);
 router.post('/users', verifyToken, requireAcademicHead, apiController.createUser);
 router.patch('/users/me/credentials', verifyToken, apiController.updateMyCredentials);
+router.post('/users/:username/disable', verifyToken, requireAcademicHead, apiController.disableUserAccount);
+router.post('/users/:username/enable', verifyToken, requireAcademicHead, apiController.enableUserAccount);
+router.post('/users/:username/revoke-sessions', verifyToken, requireAcademicHead, apiController.revokeUserSessions);
 router.patch('/users/:username', verifyToken, requireAcademicHead, apiController.updateUser);
 router.delete('/users/:username', verifyToken, requireAcademicHead, apiController.deleteUser);
 
@@ -66,5 +69,11 @@ router.post('/audit-logs/client', verifyToken, apiController.createClientAuditLo
 router.get('/database/backup', verifyToken, requireAcademicHead, apiController.exportDatabaseBackup);
 router.post('/database/verify-backup', verifyToken, requireAcademicHead, apiController.verifyDatabaseBackup);
 router.post('/database/restore', verifyToken, requireAcademicHead, apiController.restoreDatabaseBackup);
+
+// Phase 6: Security Operations & Incident Response API (Academic Head Only)
+router.get('/security/overview', verifyToken, requireAcademicHead, apiController.getSecurityOperationsOverview);
+router.get('/security/incidents', verifyToken, requireAcademicHead, apiController.getSecurityIncidents);
+router.post('/security/incidents', verifyToken, requireAcademicHead, apiController.createSecurityIncident);
+router.patch('/security/incidents/:id', verifyToken, requireAcademicHead, apiController.updateSecurityIncident);
 
 module.exports = router;

@@ -7,7 +7,8 @@ const {
     checkRateLimit,
     recordRateLimitFailure,
     clearRateLimit,
-    logAuditEvent
+    logAuditEvent,
+    invalidateUserSessionCache
 } = require('../utils/security');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'fallback_secret_for_development_only';
@@ -87,6 +88,22 @@ exports.login = async (req, res) => {
             }
         }
 
+        // Phase 6 Containment: block login for disabled / suspended accounts
+        if (user && (user.disabled === true || user.disabled === 1 || user.disabled === 'true')) {
+            await logAuditEvent(req, {
+                action: 'LOGIN_BLOCKED_DISABLED',
+                category: 'Incident Response',
+                target: username,
+                details: `Blocked login attempt on disabled account "${username}" from IP ${clientIp}.`,
+                status: 'denied',
+                severity: 'HIGH',
+                actorOverride: { username, displayName: user.display_name || username, role: user.role || 'Disabled' }
+            });
+            return res.status(403).json({
+                error: 'This account has been disabled by the Academic Head due to security policy or incident containment. Contact the Academic Head.'
+            });
+        }
+
         if (!user || !user.password_hash || !bcrypt.compareSync(password, user.password_hash)) {
             const failInfo = recordRateLimitFailure('login', rateKey, LOGIN_MAX_ATTEMPTS, LOGIN_LOCK_MS);
             const ipFailInfo = recordRateLimitFailure('login_ip_spray', clientIp, IP_SPRAY_MAX_ATTEMPTS, IP_SPRAY_LOCK_MS);
@@ -124,8 +141,9 @@ exports.login = async (req, res) => {
 
         clearRateLimit('login', rateKey);
 
+        const tokenVersion = Math.max(1, Number(user.token_version || 1) || 1);
         const token = jwt.sign(
-            { username: user.username, role: user.role, displayName: user.display_name },
+            { username: user.username, role: user.role, displayName: user.display_name, tv: tokenVersion },
             JWT_SECRET,
             { expiresIn: '8h' }
         );
@@ -359,7 +377,12 @@ exports.forgotPassword = async (req, res) => {
         }
         try {
             const { db } = require('../config/firestore');
-            await db.collection('users').doc(firestoreDocId).set({ password_hash: newPasswordHash }, { merge: true });
+            const nextTokenVersion = Math.max(1, Number(user.token_version || 1) || 1) + 1;
+            await db.collection('users').doc(firestoreDocId).set({
+                password_hash: newPasswordHash,
+                token_version: nextTokenVersion
+            }, { merge: true });
+            invalidateUserSessionCache(user.username || cleanUsername);
             await db.collection('password_reset_requests').doc(requestId).set({
                 id: requestId,
                 username: user.username || cleanUsername,
@@ -422,6 +445,7 @@ exports.changeCredentials = async (req, res) => {
                 return res.status(400).json({ error: pwCheck.message });
             }
             updateData.password_hash = bcrypt.hashSync(newPassword, 10);
+            updateData.token_version = Math.max(1, Number(user.token_version || 1) || 1) + 1;
         }
 
         if (knex.isMySqlAvailable() !== false) {
@@ -442,6 +466,8 @@ exports.changeCredentials = async (req, res) => {
         } catch (fsErr) {
             console.warn('Firestore changeCredentials warning:', fsErr.message);
         }
+        invalidateUserSessionCache(currentUsername);
+        invalidateUserSessionCache(cleanNewUsername);
 
         await logAuditEvent(req, {
             action: 'CREDENTIALS_CHANGED',

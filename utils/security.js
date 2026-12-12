@@ -183,6 +183,90 @@ async function ensureMySqlAuditTable() {
     }
 }
 
+const HIGH_SEVERITY_ACTIONS = new Set([
+    'ACCESS_DENIED_RBAC',
+    'LOGIN_LOCKED',
+    'LOGIN_SPRAY_BLOCKED',
+    'LOGIN_BLOCKED_DISABLED',
+    'SESSION_BLOCKED_DISABLED_ACCOUNT',
+    'SESSION_REVOKED_ACCESS_BLOCKED',
+    'SCHEDULE_TAMPER_BLOCKED',
+    'ACCOUNT_DISABLED_CONTAINMENT',
+    'USER_SESSIONS_REVOKED',
+    'DATABASE_RESTORED',
+    'SECURITY_INCIDENT_LOGGED',
+    'FILE_UPLOAD_REJECTED'
+]);
+
+const MEDIUM_SEVERITY_ACTIONS = new Set([
+    'LOGIN_FAILED',
+    'PASSWORD_RESET_FAILED',
+    'PASSWORD_RESET_BLOCKED',
+    'ADMIN_PASSWORD_RESET',
+    'USER_DELETED',
+    'FACULTY_DELETED',
+    'LOAD_DELETED',
+    'DATABASE_BACKUP_EXPORTED',
+    'DATABASE_RESTORE_TESTED'
+]);
+
+function inferAuditSeverity(entry) {
+    if (HIGH_SEVERITY_ACTIONS.has(entry.action) || entry.status === 'denied') return 'HIGH';
+    if (MEDIUM_SEVERITY_ACTIONS.has(entry.action) || entry.status === 'failed') return 'MEDIUM';
+    return 'INFO';
+}
+
+// Lightweight user session revocation & disabled-account cache (15s TTL + instant invalidation)
+const userSecurityCache = new Map();
+const USER_SECURITY_CACHE_TTL_MS = 15 * 1000;
+
+function invalidateUserSessionCache(username) {
+    if (!username) {
+        userSecurityCache.clear();
+        return;
+    }
+    userSecurityCache.delete(String(username).trim().toLowerCase());
+}
+
+async function getUserSessionSecurityState(username) {
+    const clean = String(username || '').trim();
+    if (!clean) return { disabled: false, tokenVersion: 1 };
+    const cacheKey = clean.toLowerCase();
+    const now = Date.now();
+    const cached = userSecurityCache.get(cacheKey);
+    if (cached && (now - cached.fetchedAt) < USER_SECURITY_CACHE_TTL_MS) {
+        return cached;
+    }
+
+    let state = { disabled: false, tokenVersion: 1, fetchedAt: now };
+    try {
+        const { db } = require('../config/firestore');
+        const directDoc = await db.collection('users').doc(clean).get();
+        let data = directDoc.exists ? directDoc.data() : null;
+        if (!data) {
+            const qSnap = await db.collection('users').where('username', '==', clean).limit(1).get();
+            if (!qSnap.empty) data = qSnap.docs[0].data();
+        }
+        if (data) {
+            state = {
+                disabled: data.disabled === true || data.disabled === 1 || data.disabled === 'true',
+                tokenVersion: Math.max(1, Number(data.token_version || 1) || 1),
+                fetchedAt: now
+            };
+        }
+    } catch (_) {
+        // Fallback safely if Firestore lookup is transiently unavailable
+    }
+
+    userSecurityCache.set(cacheKey, state);
+    if (userSecurityCache.size > 500) {
+        for (const [k, v] of userSecurityCache.entries()) {
+            if (now - v.fetchedAt > USER_SECURITY_CACHE_TTL_MS * 4) userSecurityCache.delete(k);
+        }
+    }
+    return state;
+}
+
 async function logAuditEvent(req, options = {}) {
     try {
         const actor = options.actorOverride || req?.user || {};
@@ -201,6 +285,28 @@ async function logAuditEvent(req, options = {}) {
             ip_address: String(getClientIp(req)).slice(0, 100),
             status: String(options.status || 'success').slice(0, 32)
         };
+        entry.severity = options.severity || inferAuditSeverity(entry);
+
+        // Phase 6: Emit structured JSON security log line for Render application log monitoring
+        try {
+            const logLine = JSON.stringify({
+                type: 'SECURITY_AUDIT',
+                severity: entry.severity,
+                timestamp: entry.timestamp,
+                action: entry.action,
+                category: entry.category,
+                actor: entry.actor_username,
+                role: entry.actor_role,
+                target: entry.target,
+                status: entry.status,
+                ip: entry.ip_address
+            });
+            if (entry.severity === 'HIGH' || entry.severity === 'CRITICAL') {
+                console.warn(logLine);
+            } else {
+                console.log(logLine);
+            }
+        } catch (_) { }
 
         // Write to Cloud Firestore (primary on Render)
         try {
@@ -292,6 +398,8 @@ module.exports = {
     applyPrivacyMinimizationToFaculty,
     ensureMySqlAuditTable,
     logAuditEvent,
+    invalidateUserSessionCache,
+    getUserSessionSecurityState,
     ALLOWED_REQUEST_TYPES,
     sanitizeIncomingValue,
     sanitizeRequestPayloads

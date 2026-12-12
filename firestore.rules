@@ -58,6 +58,9 @@ service cloud.firestore {
     match /audit_logs/{logId} {
       allow read, write: if false;
     }
+    match /security_incidents/{incidentId} {
+      allow read, write: if false;
+    }
 
     // Isolated Restoration Verification Namespace
     match /_restore_verification/{docId} {

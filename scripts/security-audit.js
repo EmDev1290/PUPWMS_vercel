@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * PUP PQ-Scheduler Automated Security & Firebase Configuration Audit Script
- * Phases 3, 4 & 5 – Threat Modeling, Backend Enforcement & Database Security
+ * Phases 3–6 – Threat Modeling, Backend Enforcement, Database Security & SecOps
  *
  * Run via: node scripts/security-audit.js
  */
@@ -254,8 +254,35 @@ if (dbRoutesOk) {
     fail('Database backup/restore API routes missing Academic Head enforcement');
 }
 
-// 8. Legacy / Unused Attack Surface Check
-console.log('\n8. Legacy / Residual Attack Surface Check');
+// 8. Phase 6 – Security Operations, Containment & Incident Response
+console.log('\n8. Phase 6 — Security Operations, Containment & Incident Response');
+const secUtils = readRel('utils/security.js') || '';
+const authMw = readRel('middleware/auth.js') || '';
+if (secUtils.includes('SECURITY_AUDIT') && secUtils.includes('getUserSessionSecurityState') && authMw.includes('SESSION_BLOCKED_DISABLED_ACCOUNT') && authMw.includes('SESSION_REVOKED_ACCESS_BLOCKED')) {
+    pass('Structured Render JSON security logging and instant disabled-account / revoked-session enforcement active');
+} else {
+    fail('Missing structured security logging or instant session revocation enforcement');
+}
+
+const secOpsRoutesOk = /router\.post\s*\(\s*['"]\/users\/:username\/disable['"][^)]*requireAcademicHead/.test(apiRoutes)
+    && /router\.post\s*\(\s*['"]\/users\/:username\/revoke-sessions['"][^)]*requireAcademicHead/.test(apiRoutes)
+    && /router\.get\s*\(\s*['"]\/security\/overview['"][^)]*requireAcademicHead/.test(apiRoutes)
+    && /router\.post\s*\(\s*['"]\/security\/incidents['"][^)]*requireAcademicHead/.test(apiRoutes);
+if (secOpsRoutesOk) {
+    pass('Account disable, session revocation, SecOps overview, and Incident Register endpoints enforce requireAcademicHead');
+} else {
+    fail('Missing Phase 6 SecOps or Incident Containment Head-only route guards');
+}
+
+const irPlaybook = readRel('docs/INCIDENT_RESPONSE_PLAYBOOK.md');
+if (irPlaybook && (rules || '').includes('match /security_incidents/')) {
+    pass('Incident Response Playbook present and security_incidents collection protected by firestore.rules');
+} else {
+    fail('Missing docs/INCIDENT_RESPONSE_PLAYBOOK.md or security_incidents rule in firestore.rules');
+}
+
+// 9. Legacy / Unused Attack Surface Check
+console.log('\n9. Legacy / Residual Attack Surface Check');
 const legacyPhp = readRel('Backend/api/faculty_analytics.php');
 if (legacyPhp) {
     warn('Legacy unauthenticated PHP file exists at Backend/api/faculty_analytics.php', 'Not deployed on Render/Firebase Hosting; do not expose on Apache/PHP servers');

@@ -7823,6 +7823,9 @@ function openAccountSettingsMenuModal() {
             <button onclick="closeModal(); setTimeout(openDatabaseBackupModal, 150)" class="w-full text-left px-4 py-3 rounded-xl bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-sm font-medium text-slate-700 flex items-center gap-3 transition-all">
                 <i data-lucide="database-backup" class="w-4 h-4 text-slate-400"></i> Database Backup &amp; Recovery
             </button>
+            <button onclick="closeModal(); setTimeout(openSecurityOpsModal, 150)" class="w-full text-left px-4 py-3 rounded-xl bg-red-50/70 border border-red-200 hover:border-red-300 hover:bg-red-50 text-sm font-semibold text-red-900 flex items-center gap-3 transition-all">
+                <i data-lucide="shield-alert" class="w-4 h-4 text-red-700"></i> Security Operations &amp; Incident Response
+            </button>
             <label class="w-full px-4 py-3 rounded-xl bg-amber-50/70 border border-amber-200 flex items-center justify-between gap-3 cursor-pointer">
                 <div class="flex items-start gap-3">
                     <i data-lucide="lock" class="w-4 h-4 text-amber-700 mt-0.5 flex-shrink-0"></i>
@@ -9803,10 +9806,6 @@ function openEmailAllFacultyWorkloadsModal() {
         });
 
         return `
-            <div style="font-family: Arial, sans-serif; color: #333; max-width: 650px; line-height: 1.5; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
-                <div style="background-color: #7f0000; color: #ffffff; padding: 18px 24px;">
-                    <h2 style="margin: 0; font-size: 18px; font-weight: bold; letter-spacing: 0.5px;">Polytechnic University of the Philippines</h2>
-                    <p style="margin: 4px 0 0 0; font-size: 13px; opacity: 0.9;">Parañaque City Campus &bull; Official Teaching Workload Assignment</p>
                     <table style="width: 100%; border-collapse: collapse; margin: 18px 0; font-size: 12px;">
                         <thead>
                             <tr style="background-color: #f1f5f9; text-align: left; color: #475569;">

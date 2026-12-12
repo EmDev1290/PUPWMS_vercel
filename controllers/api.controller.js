@@ -6,6 +6,7 @@ const {
     applyPrivacyMinimizationToFaculty,
     ensureMySqlAuditTable,
     logAuditEvent,
+    invalidateUserSessionCache,
     ALLOWED_REQUEST_TYPES
 } = require('../utils/security');
 
@@ -2500,7 +2501,11 @@ exports.getUsers = async (req, res) => {
                         username: data.username,
                         role: data.role,
                         display_name: data.display_name,
-                        id_number: data.id_number
+                        id_number: data.id_number,
+                        disabled: data.disabled === true || data.disabled === 1 || data.disabled === 'true',
+                        disabled_reason: data.disabled_reason || '',
+                        disabled_at: data.disabled_at || '',
+                        token_version: Math.max(1, Number(data.token_version || 1) || 1)
                     };
                 });
             } catch (fsErr) { }
@@ -2611,8 +2616,15 @@ exports.updateUser = async (req, res) => {
         }
         try {
             const { db } = require('../config/firestore');
-            await db.collection('users').doc(username).set(updateData, { merge: true });
+            const fsUpdates = { ...updateData };
+            if (updateData.password_hash) {
+                const existingDoc = await db.collection('users').doc(username).get().catch(() => null);
+                const curTv = existingDoc && existingDoc.exists ? Number(existingDoc.data()?.token_version || 1) : 1;
+                fsUpdates.token_version = Math.max(1, curTv) + 1;
+            }
+            await db.collection('users').doc(username).set(fsUpdates, { merge: true });
         } catch (fsErr) { }
+        invalidateUserSessionCache(username);
         await logAuditEvent(req, {
             action: 'USER_UPDATED',
             category: 'User Management',
@@ -3124,16 +3136,23 @@ exports.adminResetUserPassword = async (req, res) => {
             let userData = {};
             if (directDoc.exists) {
                 userData = directDoc.data() || {};
-                await directRef.set(updateData, { merge: true });
+                const fsUpdate = didResetPassword
+                    ? { ...updateData, token_version: Math.max(1, Number(userData.token_version || 1) || 1) + 1 }
+                    : updateData;
+                await directRef.set(fsUpdate, { merge: true });
             } else {
                 const q = await db.collection('users').where('username', '==', cleanUsername).limit(1).get();
                 if (!q.empty) {
                     userData = q.docs[0].data() || {};
-                    await q.docs[0].ref.set(updateData, { merge: true });
+                    const fsUpdate = didResetPassword
+                        ? { ...updateData, token_version: Math.max(1, Number(userData.token_version || 1) || 1) + 1 }
+                        : updateData;
+                    await q.docs[0].ref.set(fsUpdate, { merge: true });
                 } else {
                     await directRef.set({ username: cleanUsername, ...updateData }, { merge: true });
                 }
             }
+            if (didResetPassword) invalidateUserSessionCache(cleanUsername);
 
             if (didResetPassword) {
                 const logId = `fp-admin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -3233,7 +3252,7 @@ exports.createClientAuditLog = async (req, res) => {
         if (!action || typeof action !== 'string') {
             return res.status(400).json({ error: 'Audit action is required' });
         }
-        const allowedClientCategories = new Set(['Data Export', 'Privacy', 'Scheduling', 'Faculty Management', 'File Management', 'General']);
+        const allowedClientCategories = new Set(['Data Export', 'Privacy', 'Scheduling', 'Faculty Management', 'File Management', 'Incident Response', 'General']);
         const safeCategory = allowedClientCategories.has(String(category || '')) ? String(category) : 'Data Export';
         const entry = await logAuditEvent(req, {
             action: String(action).toUpperCase().replace(/[^A-Z0-9_\-]/g, '_').slice(0, 64),
@@ -3260,7 +3279,8 @@ const BACKUP_EXPORT_COLLECTIONS = [
     'settings',
     'request_history',
     'emails',
-    'audit_logs'
+    'audit_logs',
+    'security_incidents'
 ];
 const CORE_RECOVERY_COLLECTIONS = [
     'faculty',
@@ -3522,5 +3542,396 @@ exports.restoreDatabaseBackup = async (req, res) => {
         res.status(500).json({ error: err.message || 'Database restoration failed' });
     }
 };
+
+// ============================================================
+// 13. PHASE 6: SECURITY OPERATIONS & INCIDENT RESPONSE API
+// ============================================================
+const INCIDENT_SEVERITIES = new Set(['Low', 'Medium', 'High', 'Critical']);
+const INCIDENT_STATUSES = new Set(['Open', 'Investigating', 'Contained', 'Resolved']);
+const INCIDENT_CATEGORIES = new Set([
+    'Unauthorized Access',
+    'Compromised Account',
+    'Brute-Force / Lockout',
+    'Unauthorized Schedule Modification',
+    'Unauthorized Faculty Record Change',
+    'Malicious File Upload',
+    'Data Privacy (RA 10173)',
+    'Backup / Recovery Event',
+    'Other'
+]);
+
+async function resolveUserDocForContainment(db, username) {
+    const directRef = db.collection('users').doc(username);
+    const directSnap = await directRef.get();
+    if (directSnap.exists) {
+        return { ref: directRef, data: directSnap.data() || {} };
+    }
+    const qSnap = await db.collection('users').where('username', '==', username).limit(1).get();
+    if (!qSnap.empty) {
+        return { ref: qSnap.docs[0].ref, data: qSnap.docs[0].data() || {} };
+    }
+    return null;
+}
+
+exports.disableUserAccount = async (req, res) => {
+    try {
+        const username = String(req.params?.username || '').trim();
+        const reason = String(req.body?.reason || 'Compromised or suspicious account activity').trim().slice(0, 500);
+        if (!isValidUsername(username)) {
+            return res.status(400).json({ error: 'Invalid username.' });
+        }
+        if (username.toLowerCase() === String(req.user?.username || '').toLowerCase()) {
+            return res.status(400).json({ error: 'You cannot disable your own currently active Academic Head account.' });
+        }
+
+        const { db } = require('../config/firestore');
+        const resolved = await resolveUserDocForContainment(db, username);
+        if (!resolved) {
+            return res.status(404).json({ error: `User account "${username}" not found.` });
+        }
+
+        const nextTokenVersion = Math.max(1, Number(resolved.data.token_version || 1) || 1) + 1;
+        const nowIso = new Date().toISOString();
+        await resolved.ref.set({
+            disabled: true,
+            disabled_reason: reason,
+            disabled_at: nowIso,
+            disabled_by: req.user?.username || 'Academic Head',
+            token_version: nextTokenVersion
+        }, { merge: true });
+
+        invalidateUserSessionCache(username);
+
+        await logAuditEvent(req, {
+            action: 'ACCOUNT_DISABLED_CONTAINMENT',
+            category: 'Incident Response',
+            target: username,
+            details: `Immediately disabled account "${username}" and revoked all active sessions (token v${nextTokenVersion}). Reason: ${reason}`,
+            status: 'success',
+            severity: 'HIGH'
+        });
+
+        res.json({
+            success: true,
+            username,
+            disabled: true,
+            tokenVersion: nextTokenVersion,
+            disabledAt: nowIso
+        });
+    } catch (err) {
+        console.error('Disable user account error:', err);
+        res.status(500).json({ error: err.message || 'Failed to disable user account' });
+    }
+};
+
+exports.enableUserAccount = async (req, res) => {
+    try {
+        const username = String(req.params?.username || '').trim();
+        if (!isValidUsername(username)) {
+            return res.status(400).json({ error: 'Invalid username.' });
+        }
+        const { db } = require('../config/firestore');
+        const resolved = await resolveUserDocForContainment(db, username);
+        if (!resolved) {
+            return res.status(404).json({ error: `User account "${username}" not found.` });
+        }
+
+        const nextTokenVersion = Math.max(1, Number(resolved.data.token_version || 1) || 1) + 1;
+        await resolved.ref.set({
+            disabled: false,
+            disabled_reason: '',
+            disabled_at: '',
+            token_version: nextTokenVersion
+        }, { merge: true });
+
+        invalidateUserSessionCache(username);
+
+        await logAuditEvent(req, {
+            action: 'ACCOUNT_REENABLED',
+            category: 'Incident Response',
+            target: username,
+            details: `Re-enabled account "${username}" (fresh sign-in required; token v${nextTokenVersion}).`,
+            status: 'success',
+            severity: 'MEDIUM'
+        });
+
+        res.json({ success: true, username, disabled: false, tokenVersion: nextTokenVersion });
+    } catch (err) {
+        console.error('Enable user account error:', err);
+        res.status(500).json({ error: err.message || 'Failed to re-enable user account' });
+    }
+};
+
+exports.revokeUserSessions = async (req, res) => {
+    try {
+        const username = String(req.params?.username || '').trim();
+        const reason = String(req.body?.reason || 'Administrative session revocation').trim().slice(0, 500);
+        if (!isValidUsername(username)) {
+            return res.status(400).json({ error: 'Invalid username.' });
+        }
+        const { db } = require('../config/firestore');
+        const resolved = await resolveUserDocForContainment(db, username);
+        if (!resolved) {
+            return res.status(404).json({ error: `User account "${username}" not found.` });
+        }
+
+        const nextTokenVersion = Math.max(1, Number(resolved.data.token_version || 1) || 1) + 1;
+        await resolved.ref.set({ token_version: nextTokenVersion }, { merge: true });
+        invalidateUserSessionCache(username);
+
+        await logAuditEvent(req, {
+            action: 'USER_SESSIONS_REVOKED',
+            category: 'Incident Response',
+            target: username,
+            details: `Revoked all active sessions for "${username}" (token v${nextTokenVersion}). Reason: ${reason}`,
+            status: 'success',
+            severity: 'HIGH'
+        });
+
+        res.json({ success: true, username, tokenVersion: nextTokenVersion });
+    } catch (err) {
+        console.error('Revoke user sessions error:', err);
+        res.status(500).json({ error: err.message || 'Failed to revoke user sessions' });
+    }
+};
+
+exports.getSecurityOperationsOverview = async (req, res) => {
+    try {
+        const { db } = require('../config/firestore');
+        const [auditSnap, usersSnap, incidentsSnap, settingsDoc] = await Promise.all([
+            db.collection('audit_logs').get().catch(() => ({ docs: [] })),
+            db.collection('users').get().catch(() => ({ docs: [] })),
+            db.collection('security_incidents').get().catch(() => ({ docs: [] })),
+            db.collection('settings').doc('general').get().catch(() => ({ exists: false }))
+        ]);
+
+        const nowMs = Date.now();
+        const dayMs = 24 * 60 * 60 * 1000;
+        const weekMs = 7 * dayMs;
+
+        const logs = auditSnap.docs.map(d => ({ id: d.id, ...d.data() }))
+            .sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+
+        let failedLogins24h = 0;
+        let lockouts24h = 0;
+        let accessDenied24h = 0;
+        let highSeverity7d = 0;
+        const suspiciousAlerts = [];
+        const recordChanges = [];
+
+        const suspiciousActions = new Set([
+            'LOGIN_FAILED',
+            'LOGIN_LOCKED',
+            'LOGIN_SPRAY_BLOCKED',
+            'LOGIN_BLOCKED_DISABLED',
+            'SESSION_BLOCKED_DISABLED_ACCOUNT',
+            'SESSION_REVOKED_ACCESS_BLOCKED',
+            'ACCESS_DENIED_RBAC',
+            'SCHEDULE_TAMPER_BLOCKED',
+            'FILE_UPLOAD_REJECTED',
+            'ACCOUNT_DISABLED_CONTAINMENT',
+            'USER_SESSIONS_REVOKED'
+        ]);
+        const academicChangeActions = new Set([
+            'LOAD_SAVED',
+            'LOAD_DELETED',
+            'FACULTY_SAVED',
+            'FACULTY_DELETED',
+            'FACULTY_STATUS_UPDATED',
+            'ROOM_SAVED',
+            'ROOM_DELETED',
+            'SUBJECT_ADDED',
+            'SUBJECT_UPDATED',
+            'SUBJECT_DELETED',
+            'CHANGE_REQUEST_APPROVED',
+            'DATABASE_RESTORED'
+        ]);
+
+        for (const entry of logs) {
+            const ts = new Date(entry.timestamp || 0).getTime();
+            const within24h = Number.isFinite(ts) && (nowMs - ts) <= dayMs;
+            const within7d = Number.isFinite(ts) && (nowMs - ts) <= weekMs;
+
+            if (within24h) {
+                if (entry.action === 'LOGIN_FAILED') failedLogins24h++;
+                if (entry.action === 'LOGIN_LOCKED' || entry.action === 'LOGIN_SPRAY_BLOCKED') lockouts24h++;
+                if (entry.action === 'ACCESS_DENIED_RBAC' || entry.action === 'SCHEDULE_TAMPER_BLOCKED' || entry.status === 'denied') accessDenied24h++;
+            }
+            if (within7d && (entry.severity === 'HIGH' || entry.severity === 'CRITICAL' || entry.status === 'denied')) {
+                highSeverity7d++;
+            }
+            if (suspiciousActions.has(entry.action) && suspiciousAlerts.length < 30) {
+                suspiciousAlerts.push(entry);
+            }
+            if (academicChangeActions.has(entry.action) && recordChanges.length < 40) {
+                recordChanges.push(entry);
+            }
+        }
+
+        const users = usersSnap.docs.map(d => {
+            const u = d.data() || {};
+            return {
+                username: u.username || d.id,
+                display_name: u.display_name || u.username || d.id,
+                role: u.role || 'Academic Aide',
+                disabled: u.disabled === true || u.disabled === 1 || u.disabled === 'true',
+                disabled_reason: u.disabled_reason || '',
+                disabled_at: u.disabled_at || '',
+                token_version: Math.max(1, Number(u.token_version || 1) || 1)
+            };
+        });
+
+        const incidents = incidentsSnap.docs.map(d => ({ id: d.id, ...d.data() }))
+            .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+
+        const openIncidents = incidents.filter(i => i.status !== 'Resolved').length;
+        const scheduleLocked = settingsDoc.exists ? String(settingsDoc.data()?.schedule_locked) === 'true' : false;
+
+        res.json({
+            success: true,
+            metrics: {
+                failedLogins24h,
+                lockouts24h,
+                accessDenied24h,
+                highSeverity7d,
+                disabledAccounts: users.filter(u => u.disabled).length,
+                openIncidents,
+                totalIncidents: incidents.length,
+                scheduleLocked
+            },
+            users,
+            suspiciousAlerts,
+            recordChanges,
+            incidents
+        });
+    } catch (err) {
+        console.error('Security operations overview error:', err);
+        res.status(500).json({ error: err.message || 'Failed to load security operations overview' });
+    }
+};
+
+exports.getSecurityIncidents = async (req, res) => {
+    try {
+        const { db } = require('../config/firestore');
+        const snap = await db.collection('security_incidents').get();
+        const incidents = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+            .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+        res.json({ success: true, incidents });
+    } catch (err) {
+        console.error('Get security incidents error:', err);
+        res.status(500).json({ error: err.message || 'Failed to load security incidents' });
+    }
+};
+
+exports.createSecurityIncident = async (req, res) => {
+    try {
+        const b = req.body || {};
+        const title = String(b.title || '').trim().slice(0, 200);
+        const severity = INCIDENT_SEVERITIES.has(String(b.severity || '').trim()) ? String(b.severity).trim() : 'High';
+        const category = INCIDENT_CATEGORIES.has(String(b.category || '').trim()) ? String(b.category).trim() : 'Unauthorized Access';
+        const status = INCIDENT_STATUSES.has(String(b.status || '').trim()) ? String(b.status).trim() : 'Open';
+        const affectedAccount = String(b.affectedAccount || '').trim().slice(0, 120);
+        const affectedRecords = String(b.affectedRecords || '').trim().slice(0, 500);
+        const summary = String(b.summary || '').trim().slice(0, 2000);
+        const containmentActions = String(b.containmentActions || '').trim().slice(0, 2000);
+        const correctiveActions = String(b.correctiveActions || '').trim().slice(0, 2000);
+        const backupRestoredRef = String(b.backupRestoredRef || '').trim().slice(0, 255);
+
+        if (!title || !summary) {
+            return res.status(400).json({ error: 'Incident title and summary are required.' });
+        }
+
+        const crypto = require('crypto');
+        const nowIso = new Date().toISOString();
+        const id = `INC-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+        const incident = {
+            id,
+            title,
+            severity,
+            category,
+            status,
+            affected_account: affectedAccount,
+            affected_records: affectedRecords,
+            summary,
+            containment_actions: containmentActions,
+            corrective_actions: correctiveActions,
+            backup_restored_ref: backupRestoredRef,
+            reported_by: req.user?.displayName || req.user?.username || 'Academic Head',
+            reported_by_username: req.user?.username || '',
+            created_at: nowIso,
+            updated_at: nowIso,
+            resolved_at: status === 'Resolved' ? nowIso : ''
+        };
+
+        const { db } = require('../config/firestore');
+        await db.collection('security_incidents').doc(id).set(incident);
+
+        await logAuditEvent(req, {
+            action: 'SECURITY_INCIDENT_LOGGED',
+            category: 'Incident Response',
+            target: `${id} (${severity})`,
+            details: `Documented incident "${title}" [${category}, status: ${status}]. Affected: ${affectedAccount || 'N/A'}.`,
+            status: 'success',
+            severity: severity === 'Critical' ? 'CRITICAL' : 'HIGH'
+        });
+
+        res.json({ success: true, incident });
+    } catch (err) {
+        console.error('Create security incident error:', err);
+        res.status(500).json({ error: err.message || 'Failed to record security incident' });
+    }
+};
+
+exports.updateSecurityIncident = async (req, res) => {
+    try {
+        const id = String(req.params?.id || '').trim();
+        if (!id || !/^[A-Za-z0-9_\-]+$/.test(id)) {
+            return res.status(400).json({ error: 'Invalid incident ID.' });
+        }
+        const b = req.body || {};
+        const updates = {
+            updated_at: new Date().toISOString(),
+            updated_by: req.user?.displayName || req.user?.username || 'Academic Head'
+        };
+        if (b.status !== undefined) {
+            if (!INCIDENT_STATUSES.has(String(b.status).trim())) {
+                return res.status(400).json({ error: 'Invalid incident status.' });
+            }
+            updates.status = String(b.status).trim();
+            if (updates.status === 'Resolved') updates.resolved_at = updates.updated_at;
+        }
+        if (b.severity !== undefined && INCIDENT_SEVERITIES.has(String(b.severity).trim())) {
+            updates.severity = String(b.severity).trim();
+        }
+        if (b.containmentActions !== undefined) updates.containment_actions = String(b.containmentActions).trim().slice(0, 2000);
+        if (b.correctiveActions !== undefined) updates.corrective_actions = String(b.correctiveActions).trim().slice(0, 2000);
+        if (b.backupRestoredRef !== undefined) updates.backup_restored_ref = String(b.backupRestoredRef).trim().slice(0, 255);
+        if (b.summary !== undefined && String(b.summary).trim()) updates.summary = String(b.summary).trim().slice(0, 2000);
+
+        const { db } = require('../config/firestore');
+        const ref = db.collection('security_incidents').doc(id);
+        const snap = await ref.get();
+        if (!snap.exists) {
+            return res.status(404).json({ error: `Security incident "${id}" not found.` });
+        }
+
+        await ref.set(updates, { merge: true });
+
+        await logAuditEvent(req, {
+            action: 'SECURITY_INCIDENT_UPDATED',
+            category: 'Incident Response',
+            target: id,
+            details: `Updated incident ${id}${updates.status ? ` -> status: ${updates.status}` : ''}${updates.corrective_actions ? ' (corrective actions recorded)' : ''}.`,
+            status: 'success',
+            severity: 'MEDIUM'
+        });
+
+        res.json({ success: true, id, updates });
+    } catch (err) {
+        console.error('Update security incident error:', err);
+        res.status(500).json({ error: err.message || 'Failed to update security incident' });
+    }
+};
+
 
 

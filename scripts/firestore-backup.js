@@ -31,7 +31,8 @@ const FULL_COLLECTIONS = [
     'users',
     'emails',
     'password_reset_requests',
-    'audit_logs'
+    'audit_logs',
+    'security_incidents'
 ];
 
 function serializeFirestoreValue(val) {
