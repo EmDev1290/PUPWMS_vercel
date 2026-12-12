@@ -16,9 +16,11 @@ if (process.env.INSTANCE_UNIX_SOCKET) {
     connectionConfig.port = Number(process.env.DB_PORT ?? 3308);
 }
 
-// Support SSL for hosted cloud databases (Aiven, Railway, Supabase, PlanetScale)
+// Support SSL/TLS for hosted cloud databases (Aiven, Railway, Supabase, PlanetScale)
 if (process.env.DB_SSL === 'true') {
-    connectionConfig.ssl = { rejectUnauthorized: false };
+    connectionConfig.ssl = {
+        rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED !== 'false'
+    };
 }
 
 const knex = require('knex')({

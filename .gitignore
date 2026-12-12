@@ -8,5 +8,9 @@ logs/
 *.mp4
 diff_output.txt
 serviceAccountKey.json
+serviceAccount*.json
 service-account*.json
+*firebase-adminsdk*.json
+*.pem
+*.key
 public/

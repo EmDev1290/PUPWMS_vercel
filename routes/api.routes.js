@@ -11,7 +11,7 @@ router.post('/rooms', verifyToken, requireAcademicHead, apiController.createRoom
 router.delete('/rooms', verifyToken, requireAcademicHead, apiController.deleteRoom);
 
 router.get('/school-years', verifyToken, apiController.getSchoolYears);
-router.post('/school-years', verifyToken, apiController.createSchoolYear);
+router.post('/school-years', verifyToken, requireAcademicHead, apiController.createSchoolYear);
 router.delete('/school-years/:name', verifyToken, requireAcademicHead, apiController.deleteSchoolYear);
 router.delete('/school-years', verifyToken, requireAcademicHead, apiController.deleteSchoolYear);
 

@@ -9,17 +9,98 @@ const xlsx = require('xlsx');
 require('dotenv').config();
 
 const app = express();
+app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use(cors({ exposedHeaders: ['Content-Disposition'] }));
+
+// 1. Strict CORS Origin Allowlist (Defense-in-Depth)
+const defaultAllowedOrigins = [
+    'https://pup-pq-scheduler-be242.web.app',
+    'https://pup-pq-scheduler-be242.firebaseapp.com',
+    'https://pupwms-vercel.onrender.com'
+];
+const extraAllowedOrigins = String(process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map(o => o.trim())
+    .filter(Boolean);
+const allowedOriginsSet = new Set([...defaultAllowedOrigins, ...extraAllowedOrigins]);
+
+const isAllowedOrigin = (origin) => {
+    if (!origin) return true; // Same-origin navigations or server-to-server health checks
+    if (allowedOriginsSet.has(origin)) return true;
+    if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return true;
+    return false;
+};
+
+app.use(cors({
+    origin: (origin, callback) => {
+        if (isAllowedOrigin(origin)) return callback(null, true);
+        console.warn(`[SECURITY] Blocked CORS request from untrusted origin: ${origin}`);
+        return callback(new Error('Origin not allowed by CORS policy'));
+    },
+    methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+    exposedHeaders: ['Content-Disposition'],
+    maxAge: 600
+}));
+
+// 2. Enforce HTTPS in Production + Security Headers (HSTS, Clickjacking, MIME-sniff, Referrer)
 app.use((req, res, next) => {
+    const host = String(req.headers.host || '').toLowerCase();
+    const isLocalHost = host.startsWith('localhost') || host.startsWith('127.0.0.1');
+    const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+
+    if (!isLocalHost && forwardedProto === 'http') {
+        if (req.path.startsWith('/api/')) {
+            return res.status(426).json({ error: 'HTTPS is required for all API communications.' });
+        }
+        return res.redirect(301, `https://${req.headers.host}${req.originalUrl}`);
+    }
+
+    if (!isLocalHost) {
+        res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     if (req.path.startsWith('/api/')) {
         res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     }
     next();
 });
+
+// 3. Per-IP API Rate Limiter (DoS & Scraping Mitigation)
+const apiRateWindows = new Map();
+function createIpRateLimiter(windowMs, maxRequests, label) {
+    return (req, res, next) => {
+        const ip = String(req.headers['x-forwarded-for'] || req.ip || 'unknown').split(',')[0].trim();
+        const key = `${label}::${ip}`;
+        const now = Date.now();
+        let bucket = apiRateWindows.get(key);
+        if (!bucket || now > bucket.resetAt) {
+            bucket = { count: 0, resetAt: now + windowMs };
+            apiRateWindows.set(key, bucket);
+        }
+        bucket.count += 1;
+
+        if (apiRateWindows.size > 2000) {
+            for (const [k, v] of apiRateWindows.entries()) {
+                if (now > v.resetAt) apiRateWindows.delete(k);
+            }
+        }
+
+        if (bucket.count > maxRequests) {
+            const retrySec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+            res.setHeader('Retry-After', String(retrySec));
+            return res.status(429).json({
+                error: `Rate limit exceeded. Please wait ${retrySec} second(s) before trying again.`
+            });
+        }
+        next();
+    };
+}
+
+app.use('/api', createIpRateLimiter(60 * 1000, 180, 'general_api'));
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ limit: '2mb', extended: true }));
 
@@ -72,7 +153,8 @@ app.use('/api', apiRoutes);
 // FILE MANAGEMENT & EXCEL SCANNER ENDPOINTS
 // ==========================================
 
-// Multer Disk Storage Configuration
+// Multer Disk Storage Configuration (Strict Extension & File Size Validation)
+const ALLOWED_UPLOAD_EXTS = new Set(['.xlsx', '.ods']);
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
         const dir = path.join(__dirname, 'System_content_info');
@@ -82,10 +164,25 @@ const storage = multer.diskStorage({
         cb(null, dir);
     },
     filename: (req, file, cb) => {
-        cb(null, path.basename(file.originalname));
+        const safeBase = path.basename(String(file.originalname || 'upload.xlsx')).replace(/[^a-zA-Z0-9._\- ()]/g, '_');
+        cb(null, safeBase);
     }
 });
-const upload = multer({ storage });
+const upload = multer({
+    storage,
+    limits: {
+        fileSize: 15 * 1024 * 1024, // 15 MB max
+        files: 1
+    },
+    fileFilter: (req, file, cb) => {
+        const ext = path.extname(String(file.originalname || '')).toLowerCase();
+        if (!ALLOWED_UPLOAD_EXTS.has(ext)) {
+            return cb(new Error('Invalid file type. Only .xlsx and .ods spreadsheets are permitted.'));
+        }
+        cb(null, true);
+    }
+});
+const heavyOpsRateLimiter = createIpRateLimiter(60 * 1000, 25, 'heavy_file_ops');
 
 // 1. GET /api/system-files: List Excel files inside System_content_info/ (Academic Head only)
 app.get('/api/system-files', verifyToken, requireAcademicHead, (req, res) => {
@@ -114,7 +211,14 @@ app.get('/api/system-files', verifyToken, requireAcademicHead, (req, res) => {
 });
 
 // 2. POST /api/upload-system-file: Upload/Replace Excel or ODS file (Academic Head only)
-app.post('/api/upload-system-file', verifyToken, requireAcademicHead, upload.single('file'), async (req, res) => {
+app.post('/api/upload-system-file', heavyOpsRateLimiter, verifyToken, requireAcademicHead, (req, res, next) => {
+    upload.single('file')(req, res, (err) => {
+        if (err) {
+            return res.status(400).json({ error: err.message || 'Invalid file upload' });
+        }
+        next();
+    });
+}, async (req, res) => {
     try {
         if (!req.file) {
             return res.status(400).json({ error: 'No file uploaded' });
@@ -211,7 +315,7 @@ async function commitFirestoreOps(db, ops) {
 }
 
 // 4. POST /api/scan-system-files: Excel database scanning & hydration engine (MySQL + Cloud Firestore, Academic Head only)
-app.post('/api/scan-system-files', verifyToken, requireAcademicHead, async (req, res) => {
+app.post('/api/scan-system-files', heavyOpsRateLimiter, verifyToken, requireAcademicHead, async (req, res) => {
     try {
         const dir = path.join(__dirname, 'System_content_info');
         if (!fs.existsSync(dir)) {
@@ -744,6 +848,16 @@ app.post('/api/scan-system-files', verifyToken, requireAcademicHead, async (req,
         console.error('Scan and Sync error:', err);
         res.status(500).json({ error: err.message || 'Excel scanning failure' });
     }
+});
+
+// Global Security Error Handler (prevents stack trace leakage)
+app.use((err, req, res, next) => {
+    if (!err) return next();
+    if (err.message && err.message.includes('CORS')) {
+        return res.status(403).json({ error: 'Cross-origin request blocked by security policy.' });
+    }
+    console.error('Unhandled server error:', err.message);
+    return res.status(err.status || 500).json({ error: err.status && err.status < 500 ? err.message : 'Internal server error' });
 });
 
 // Start Server if run directly

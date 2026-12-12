@@ -31,6 +31,15 @@ const getYearLevelForSection = section => {
 };
 const isValidSemester = value => ['1', '2', '3', '1st Semester', '2nd Semester', 'Summer Term', 'Summer Semester', 'Summer', 'Bridging'].includes(String(value || '').trim());
 const isValidId = value => /^[a-zA-Z0-9_\-]+$/.test(String(value));
+const ALLOWED_ROLES = new Set(['Academic Head', 'Academic Aide']);
+const ALLOWED_SETTINGS_KEYS = new Set([
+    'signatory_prepared_by',
+    'signatory_noted_by',
+    'forgot_password_enabled',
+    'forgot_password_require_approval'
+]);
+const isValidUsername = value => typeof value === 'string' && /^[a-zA-Z0-9._@-]{3,64}$/.test(value.trim());
+const isValidEmail = value => typeof value === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim()) && value.trim().length <= 255;
 
 const resolveProgramDoc = async (db, sanitizeDocId, programName) => {
     const trimmed = String(programName || '').trim();
@@ -555,6 +564,14 @@ exports.createFaculty = async (req, res) => {
             || !isOptionalText(f.classification, 100) || !isOptionalText(f.specialization, 255)) {
             return res.status(400).json({ error: 'Faculty fields exceed their allowed lengths' });
         }
+        if (f.email && String(f.email).trim() !== '' && !isValidEmail(String(f.email))) {
+            return res.status(400).json({ error: 'Faculty email address is invalid' });
+        }
+        if ((f.ratePerDay !== undefined && f.ratePerDay !== '' && !isNonNegativeNumber(f.ratePerDay))
+            || (f.ratePerMonth !== undefined && f.ratePerMonth !== '' && !isNonNegativeNumber(f.ratePerMonth))
+            || (f.ratePerHour !== undefined && f.ratePerHour !== '' && !isNonNegativeNumber(f.ratePerHour))) {
+            return res.status(400).json({ error: 'Faculty compensation rates must be valid non-negative numbers' });
+        }
         const mapped = {
             id: f.id.trim(),
             name: f.name.trim(),
@@ -868,10 +885,17 @@ exports.getRequestHistory = async (req, res) => {
             updatedAt: toIsoTimestamp(row.updated_at || row.updatedAt || row.created_at || row.createdAt)
         }));
 
-        // Sort newest first deterministically
-        records.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        // Enforce least-privilege visibility: Academic Head sees all requests; Academic Aide sees only own requests
+        const isHead = isAcademicHeadRole(req.user);
+        const callerUsername = String(req.user?.username || '').trim().toLowerCase();
+        const visibleRecords = isHead
+            ? records
+            : records.filter(r => !r.requestedByUsername || String(r.requestedByUsername).trim().toLowerCase() === callerUsername);
 
-        res.json({ success: true, records });
+        // Sort newest first deterministically
+        visibleRecords.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+        res.json({ success: true, records: visibleRecords });
     } catch (err) {
         console.error('Error fetching request history:', err);
         res.status(500).json({ error: err.message });
@@ -887,16 +911,44 @@ exports.updateRequestHistoryStatus = async (req, res) => {
         const nextStatus = ['Pending', 'Approved', 'Rejected', 'Cancelled'].includes(status) ? status : null;
         const isHead = isAcademicHeadRole(req.user);
 
-        // Enforce RBAC: only Academic Head can approve or reject change requests
-        if ((nextStatus === 'Approved' || nextStatus === 'Rejected') && !isHead) {
-            await logAuditEvent(req, {
-                action: 'ACCESS_DENIED_RBAC',
-                category: 'Security',
-                target: `request_history/${id}`,
-                details: `Non-Head user attempted to mark change request as ${nextStatus}.`,
-                status: 'denied'
-            });
-            return res.status(403).json({ error: 'Only an Academic Head can approve or reject change requests.' });
+        // Enforce RBAC & ownership:
+        // - Only Academic Head can Approve or Reject requests
+        // - Academic Aide can ONLY Cancel their own Pending request
+        if (!isHead) {
+            if (nextStatus !== 'Cancelled') {
+                await logAuditEvent(req, {
+                    action: 'ACCESS_DENIED_RBAC',
+                    category: 'Security',
+                    target: `request_history/${id}`,
+                    details: `Non-Head user attempted to set change request status to ${nextStatus || 'modified'}.`,
+                    status: 'denied'
+                });
+                return res.status(403).json({ error: 'Only an Academic Head can approve or reject change requests.' });
+            }
+
+            let existingRecord = null;
+            try {
+                const { db } = require('../config/firestore');
+                const doc = await db.collection('request_history').doc(String(id)).get();
+                if (doc.exists) existingRecord = doc.data();
+            } catch (_) { }
+            if (!existingRecord && knex.isMySqlAvailable() !== false) {
+                try {
+                    existingRecord = await knex('request_history').where({ id }).first();
+                } catch (_) { knex.setMySqlUnavailable(); }
+            }
+            const ownerUsername = String(existingRecord?.requested_by_username || existingRecord?.requestedByUsername || '').trim().toLowerCase();
+            const callerUsername = String(req.user?.username || '').trim().toLowerCase();
+            if (existingRecord && ownerUsername && ownerUsername !== callerUsername) {
+                await logAuditEvent(req, {
+                    action: 'ACCESS_DENIED_RBAC',
+                    category: 'Security',
+                    target: `request_history/${id}`,
+                    details: `Academic Aide "${callerUsername}" attempted to cancel another user's request (${ownerUsername}).`,
+                    status: 'denied'
+                });
+                return res.status(403).json({ error: 'You can only cancel your own pending change requests.' });
+            }
         }
 
         const updates = {};
@@ -1701,8 +1753,11 @@ exports.createEmail = async (req, res) => {
     try {
         const { recipient, recipient_email, recipient_name, subject, body, status } = req.body;
         const targetEmail = (recipient_email || recipient || '').trim();
-        if (!targetEmail || !subject) {
-            return res.status(400).json({ error: 'Valid recipient email and subject are required' });
+        if (!targetEmail || !isValidEmail(targetEmail) || !subject || !isText(String(subject), 255)) {
+            return res.status(400).json({ error: 'Valid recipient email and subject (max 255 chars) are required' });
+        }
+        if (Array.isArray(req.body.attachments) && req.body.attachments.length > 5) {
+            return res.status(400).json({ error: 'Maximum of 5 attachments allowed per email dispatch' });
         }
 
         const insertData = {
@@ -1730,7 +1785,7 @@ exports.createEmail = async (req, res) => {
                 const brevoBody = {
                     sender: {
                         name: 'PUP PQ Academic Head',
-                        email: process.env.BREVO_FROM || process.env.SMTP_USER || 'pupwmssystem@gmail.com'
+                        email: process.env.BREVO_FROM || process.env.SMTP_USER || ''
                     },
                     to: [{ email: targetEmail, name: (recipient_name || '').trim() || targetEmail }],
                     subject: String(subject).trim(),
@@ -1801,7 +1856,7 @@ exports.createEmail = async (req, res) => {
             try {
                 const sendgridBody = {
                     personalizations: [{ to: [{ email: targetEmail }] }],
-                    from: { email: process.env.SENDGRID_FROM || 'pupwmssystem@gmail.com', name: 'PUP PQ Academic Head' },
+                    from: { email: process.env.SENDGRID_FROM || process.env.SMTP_USER || '', name: 'PUP PQ Academic Head' },
                     subject: String(subject).trim(),
                     content: [{ type: 'text/html', value: body || '' }],
                     attachments: (req.body.attachments || []).map(att => ({
@@ -1832,13 +1887,13 @@ exports.createEmail = async (req, res) => {
                 insertData.status = 'failed';
             }
         } else {
-            // Option D: Standard SMTP (Gmail, custom host)
+            // Option D: Standard SMTP (credentials strictly via environment variables — no hardcoded secrets)
             const smtpHost = process.env.SMTP_HOST || 'smtp.gmail.com';
             const smtpPort = Number(process.env.SMTP_PORT || 465);
             const smtpSecure = process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : (smtpPort === 465);
-            const smtpUser = process.env.SMTP_USER || 'pupwmssystem@gmail.com';
-            const smtpPass = process.env.SMTP_PASS || 'vnhzgvvhdwrxcjly';
-            const smtpFrom = process.env.SMTP_FROM || `"PUP PQ Academic Head" <${smtpUser}>`;
+            const smtpUser = process.env.SMTP_USER || '';
+            const smtpPass = process.env.SMTP_PASS || '';
+            const smtpFrom = process.env.SMTP_FROM || (smtpUser ? `"PUP PQ Academic Head" <${smtpUser}>` : '');
 
             if (smtpUser && smtpPass) {
                 try {
@@ -1853,10 +1908,7 @@ exports.createEmail = async (req, res) => {
                         },
                         connectionTimeout: 4500,
                         greetingTimeout: 3500,
-                        socketTimeout: 5000,
-                        tls: {
-                            rejectUnauthorized: false
-                        }
+                        socketTimeout: 5000
                     });
 
                     const mailOptions = {
@@ -2041,6 +2093,12 @@ exports.createUser = async (req, res) => {
         if (!username || !password || !role) {
             return res.status(400).json({ error: 'Username, password, and role are required' });
         }
+        if (!isValidUsername(username)) {
+            return res.status(400).json({ error: 'Username must be 3–64 characters using letters, numbers, or . _ @ - only.' });
+        }
+        if (!ALLOWED_ROLES.has(String(role).trim())) {
+            return res.status(400).json({ error: 'Role must be either "Academic Head" or "Academic Aide".' });
+        }
         const pwCheck = validateStrongPassword(password);
         if (!pwCheck.valid) {
             return res.status(400).json({ error: pwCheck.message });
@@ -2086,11 +2144,27 @@ exports.updateUser = async (req, res) => {
     try {
         const { username } = req.params;
         const { role, display_name, id_number, password } = req.body;
+        if (!isValidUsername(username)) {
+            return res.status(400).json({ error: 'Invalid target username.' });
+        }
 
         const updateData = {};
-        if (role) updateData.role = role.trim();
-        if (display_name) updateData.display_name = display_name.trim();
-        if (id_number) updateData.id_number = id_number.trim();
+        if (role !== undefined && String(role).trim() !== '') {
+            const cleanRole = String(role).trim();
+            if (!ALLOWED_ROLES.has(cleanRole)) {
+                return res.status(400).json({ error: 'Role must be either "Academic Head" or "Academic Aide".' });
+            }
+            if (username === req.user?.username && cleanRole !== 'Academic Head') {
+                return res.status(400).json({ error: 'You cannot demote your own active Academic Head account.' });
+            }
+            updateData.role = cleanRole;
+        }
+        if (display_name !== undefined && String(display_name).trim() !== '') {
+            updateData.display_name = String(display_name).trim().slice(0, 100);
+        }
+        if (id_number !== undefined && String(id_number).trim() !== '') {
+            updateData.id_number = String(id_number).trim().slice(0, 100);
+        }
         if (password && password.trim() !== '') {
             const pwCheck = validateStrongPassword(password);
             if (!pwCheck.valid) {
@@ -2098,6 +2172,9 @@ exports.updateUser = async (req, res) => {
             }
             const bcrypt = require('bcryptjs');
             updateData.password_hash = bcrypt.hashSync(password, 10);
+        }
+        if (Object.keys(updateData).length === 0) {
+            return res.status(400).json({ error: 'No valid account fields provided to update.' });
         }
 
         if (knex.isMySqlAvailable() !== false) {
@@ -2127,7 +2204,9 @@ exports.updateUser = async (req, res) => {
 exports.deleteUser = async (req, res) => {
     try {
         const { username } = req.params;
+        if (!isValidUsername(username)) return res.status(400).json({ error: 'Invalid username' });
         if (username === 'head_pq') return res.status(400).json({ error: 'Cannot delete the default Academic Head' });
+        if (username === req.user?.username) return res.status(400).json({ error: 'You cannot delete your own currently logged-in account' });
         if (knex.isMySqlAvailable() !== false) {
             try {
                 await knex('users').where({ username }).del();
@@ -2187,7 +2266,20 @@ exports.getSettings = async (req, res) => {
 
 exports.updateSettings = async (req, res) => {
     try {
-        const settings = req.body || {};
+        const rawSettings = req.body || {};
+        const settings = {};
+        for (const [key, value] of Object.entries(rawSettings)) {
+            if (!ALLOWED_SETTINGS_KEYS.has(key)) continue;
+            const cleanVal = String(value ?? '').trim().slice(0, 200);
+            if (key === 'forgot_password_enabled' || key === 'forgot_password_require_approval') {
+                settings[key] = cleanVal === 'true' ? 'true' : 'false';
+            } else {
+                settings[key] = cleanVal;
+            }
+        }
+        if (Object.keys(settings).length === 0) {
+            return res.status(400).json({ error: 'No authorized system setting keys provided.' });
+        }
         if (knex.isMySqlAvailable() !== false) {
             try {
                 const hasTable = await knex.schema.hasTable('settings');
@@ -2229,6 +2321,9 @@ exports.updateMyCredentials = async (req, res) => {
 
         if (!new_username || !current_password) {
             return res.status(400).json({ error: 'Username and current password are required.' });
+        }
+        if (!isValidUsername(new_username)) {
+            return res.status(400).json({ error: 'Username must be 3–64 characters using letters, numbers, or . _ @ - only.' });
         }
 
         const bcrypt = require('bcryptjs');

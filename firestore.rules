@@ -1,9 +1,16 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // All database reads and writes go through the authenticated Express backend
-    // using the Firebase Admin SDK (which bypasses client rules).
-    // Direct client-side Firestore SDK access is strictly denied for RA 10173 compliance.
+    // Defense-in-Depth Architecture (Phase 2 & RA 10173):
+    // All authorized reads and writes execute exclusively through the
+    // Render-hosted Express API using Firebase Admin SDK after passing
+    // JWT verification, RBAC (Academic Head vs. Academic Aide), input
+    // validation, rate limiting, and audit logging.
+    //
+    // Direct client-side Firestore SDK access is unconditionally denied
+    // across every collection (users, faculty, loads, programs, rooms,
+    // school_years, settings, request_history, emails,
+    // password_reset_requests, audit_logs).
     match /{document=**} {
       allow read, write: if false;
     }

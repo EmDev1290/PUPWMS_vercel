@@ -377,7 +377,10 @@ exports.changeCredentials = async (req, res) => {
             return res.status(400).json({ error: 'Incorrect current password' });
         }
 
-        const cleanNewUsername = newUsername.trim();
+        const cleanNewUsername = String(newUsername).trim();
+        if (!/^[a-zA-Z0-9._@-]{3,64}$/.test(cleanNewUsername)) {
+            return res.status(400).json({ error: 'Username must be 3–64 characters using letters, numbers, or . _ @ - only.' });
+        }
         const updateData = {
             username: cleanNewUsername,
             display_name: user.display_name || cleanNewUsername
