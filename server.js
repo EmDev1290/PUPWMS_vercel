@@ -9,7 +9,17 @@ const xlsx = require('xlsx');
 require('dotenv').config();
 
 const app = express();
+app.set('trust proxy', 1);
 app.use(cors({ exposedHeaders: ['Content-Disposition'] }));
+app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    if (req.path.startsWith('/api/')) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    }
+    next();
+});
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ limit: '2mb', extended: true }));
 
@@ -51,6 +61,9 @@ app.get('/', (req, res) => {
 const knex = require('./config/database');
 const apiRoutes = require('./routes/api.routes');
 const authRoutes = require('./routes/auth.routes');
+const verifyToken = require('./middleware/auth');
+const requireAcademicHead = verifyToken.requireAcademicHead;
+const { logAuditEvent } = require('./utils/security');
 
 app.use('/api', authRoutes);
 app.use('/api', apiRoutes);
@@ -74,8 +87,8 @@ const storage = multer.diskStorage({
 });
 const upload = multer({ storage });
 
-// 1. GET /api/system-files: List Excel files inside System_content_info/
-app.get('/api/system-files', (req, res) => {
+// 1. GET /api/system-files: List Excel files inside System_content_info/ (Academic Head only)
+app.get('/api/system-files', verifyToken, requireAcademicHead, (req, res) => {
     try {
         const dir = path.join(__dirname, 'System_content_info');
         if (!fs.existsSync(dir)) {
@@ -100,12 +113,19 @@ app.get('/api/system-files', (req, res) => {
     }
 });
 
-// 2. POST /api/upload-system-file: Upload/Replace Excel or ODS file
-app.post('/api/upload-system-file', upload.single('file'), (req, res) => {
+// 2. POST /api/upload-system-file: Upload/Replace Excel or ODS file (Academic Head only)
+app.post('/api/upload-system-file', verifyToken, requireAcademicHead, upload.single('file'), async (req, res) => {
     try {
         if (!req.file) {
             return res.status(400).json({ error: 'No file uploaded' });
         }
+        await logAuditEvent(req, {
+            action: 'FILE_UPLOADED',
+            category: 'File Management',
+            target: req.file.originalname,
+            details: `Uploaded spreadsheet (${(req.file.size / 1024).toFixed(1)} KB) to System_content_info/.`,
+            status: 'success'
+        });
         res.json({ success: true, filename: req.file.originalname });
     } catch (err) {
         console.error('Upload system file error:', err);
@@ -113,8 +133,8 @@ app.post('/api/upload-system-file', upload.single('file'), (req, res) => {
     }
 });
 
-// 3. DELETE /api/delete-system-file: Delete Excel or ODS file
-app.delete('/api/delete-system-file', (req, res) => {
+// 3. DELETE /api/delete-system-file: Delete Excel or ODS file (Academic Head only)
+app.delete('/api/delete-system-file', verifyToken, requireAcademicHead, async (req, res) => {
     try {
         const rawFilename = req.body?.filename;
         if (!rawFilename) return res.status(400).json({ error: 'Missing filename' });
@@ -122,6 +142,13 @@ app.delete('/api/delete-system-file', (req, res) => {
         const filePath = path.join(__dirname, 'System_content_info', safeFilename);
         if (fs.existsSync(filePath)) {
             fs.unlinkSync(filePath);
+            await logAuditEvent(req, {
+                action: 'FILE_DELETED',
+                category: 'File Management',
+                target: safeFilename,
+                details: 'Removed spreadsheet from System_content_info/.',
+                status: 'success'
+            });
             res.json({ success: true });
         } else {
             res.status(404).json({ error: 'File not found' });
@@ -132,8 +159,8 @@ app.delete('/api/delete-system-file', (req, res) => {
     }
 });
 
-// 3.5. GET /api/download-system-file/:filename: Retrieve/Download an imported (old) Excel or ODS file
-app.get('/api/download-system-file/:filename', (req, res) => {
+// 3.5. GET /api/download-system-file/:filename: Retrieve/Download an imported (old) Excel or ODS file (Academic Head only)
+app.get('/api/download-system-file/:filename', verifyToken, requireAcademicHead, async (req, res) => {
     try {
         const rawFilename = req.params?.filename;
         if (!rawFilename) return res.status(400).json({ error: 'Missing filename' });
@@ -146,7 +173,14 @@ app.get('/api/download-system-file/:filename', (req, res) => {
         if (!fs.existsSync(filePath)) {
             return res.status(404).json({ error: 'Imported file not found on server' });
         }
-        res.setHeader('Cache-Control', 'no-cache');
+        await logAuditEvent(req, {
+            action: 'FILE_DOWNLOADED',
+            category: 'File Management',
+            target: safeFilename,
+            details: 'Downloaded imported spreadsheet file from System_content_info/.',
+            status: 'success'
+        });
+        res.setHeader('Cache-Control', 'no-store');
         res.download(filePath, safeFilename, (err) => {
             if (err && !res.headersSent) {
                 console.error('Download system file error:', err);
@@ -176,8 +210,8 @@ async function commitFirestoreOps(db, ops) {
     }
 }
 
-// 4. POST /api/scan-system-files: Excel database scanning & hydration engine (MySQL + Cloud Firestore)
-app.post('/api/scan-system-files', async (req, res) => {
+// 4. POST /api/scan-system-files: Excel database scanning & hydration engine (MySQL + Cloud Firestore, Academic Head only)
+app.post('/api/scan-system-files', verifyToken, requireAcademicHead, async (req, res) => {
     try {
         const dir = path.join(__dirname, 'System_content_info');
         if (!fs.existsSync(dir)) {
@@ -686,6 +720,14 @@ app.post('/api/scan-system-files', async (req, res) => {
         if (!mysqlSynced && !firestoreSynced) {
             throw lastSyncError || new Error('Database synchronization failed for both MySQL and Cloud Firestore.');
         }
+
+        await logAuditEvent(req, {
+            action: 'DATABASE_SYNC_SCAN',
+            category: 'File Management',
+            target: 'System_content_info',
+            details: `Scanned spreadsheets: ${facultyToInsert.length} faculty, ${roomsToInsert.length} rooms, ${sectionsToInsert.length} sections, ${subjectsToInsert.length} subjects.`,
+            status: 'success'
+        });
 
         res.json({
             success: true,

@@ -748,6 +748,86 @@ function getAllRoomNames() {
     return State.db.rooms.map(room => typeof room === 'string' ? room : room.name);
 }
 
+function isLoginPagePath() {
+    if (typeof window === 'undefined') return false;
+    const p = (window.location.pathname || '').toLowerCase();
+    const file = p.split('/').pop() || '';
+    return file === '' || file === 'index.html';
+}
+
+function isJwtTokenExpired(token) {
+    if (!token || typeof token !== 'string') return true;
+    try {
+        const parts = token.split('.');
+        if (parts.length !== 3) return true;
+        const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+        const payload = JSON.parse(atob(base64));
+        if (!payload || !payload.exp) return false;
+        return (payload.exp * 1000) <= Date.now();
+    } catch (_) {
+        return true;
+    }
+}
+
+function clearSensitiveClientCaches() {
+    try { sessionStorage.removeItem('loggedInUser'); } catch (_) { }
+    try { sessionStorage.removeItem('schedulerData'); } catch (_) { }
+    try { localStorage.removeItem('schedulerData'); } catch (_) { }
+    try { localStorage.removeItem('pendingApprovals'); } catch (_) { }
+    try { localStorage.removeItem('approvalHistory'); } catch (_) { }
+    try {
+        const keysToDelete = [];
+        for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && (k.startsWith('pup_class_pres_') || k === 'schedulerData')) {
+                keysToDelete.push(k);
+            }
+        }
+        keysToDelete.forEach(k => localStorage.removeItem(k));
+    } catch (_) { }
+}
+window.clearSensitiveClientCaches = clearSensitiveClientCaches;
+
+function enforceAuthenticatedRoute() {
+    if (typeof window === 'undefined' || isLoginPagePath()) return true;
+    const user = getCurrentUserFromSession();
+    if (!user || !user.token || isJwtTokenExpired(user.token)) {
+        clearSensitiveClientCaches();
+        const reason = user && user.token ? 'session_expired' : 'auth_required';
+        window.location.replace(`index.html?reason=${reason}`);
+        return false;
+    }
+    return true;
+}
+
+// Immediately enforce authentication before confidential page data can render
+if (typeof window !== 'undefined' && !isLoginPagePath()) {
+    try {
+        const rawUser = sessionStorage.getItem('loggedInUser');
+        const parsedUser = rawUser ? JSON.parse(rawUser) : null;
+        if (!parsedUser || !parsedUser.token || isJwtTokenExpired(parsedUser.token)) {
+            clearSensitiveClientCaches();
+            window.location.replace(`index.html?reason=${parsedUser?.token ? 'session_expired' : 'auth_required'}`);
+        }
+    } catch (_) {
+        clearSensitiveClientCaches();
+        window.location.replace('index.html?reason=auth_required');
+    }
+}
+
+function logClientAuditEvent(action, category = 'Data Export', target = '', details = '') {
+    try {
+        const user = getCurrentUserFromSession();
+        if (!user || !user.token) return;
+        fetch('/api/audit-logs/client', {
+            method: 'POST',
+            headers: getAuthHeaders(),
+            body: JSON.stringify({ action, category, target, details })
+        }).catch(() => {});
+    } catch (_) { }
+}
+window.logClientAuditEvent = logClientAuditEvent;
+
 function getAuthHeaders() {
     const userStr = sessionStorage.getItem('loggedInUser');
     if (userStr) {
@@ -767,7 +847,11 @@ function getAuthHeaders() {
 async function persistState() {
     State.db.facultyRegistry = facultyRegistry;
     localStorage.setItem('activeProgram', State.activeProgram);
-    localStorage.setItem('schedulerData', JSON.stringify({ ...State.db, facultyRegistry }));
+    // RA 10173: Keep confidential faculty/schedule cache in sessionStorage only (never persistent localStorage)
+    try {
+        sessionStorage.setItem('schedulerData', JSON.stringify({ ...State.db, facultyRegistry }));
+        localStorage.removeItem('schedulerData');
+    } catch (_) { }
 
     const activeAcademicYear = State.db.schoolYears?.[0] || '';
     if (activeAcademicYear) {
@@ -855,11 +939,24 @@ async function loadSavedState() {
     const savedAcademicYear = localStorage.getItem('activeAcademicYear');
     const savedProgram = localStorage.getItem('activeProgram');
 
+    // Do not attempt to fetch confidential state without an authenticated token
+    const currentUser = getCurrentUserFromSession();
+    if (!currentUser || !currentUser.token) {
+        return;
+    }
+
     try {
         const response = await fetch('/api/initial-state', {
             headers: getAuthHeaders(),
             cache: 'no-store'
         });
+        if (response.status === 401) {
+            clearSensitiveClientCaches();
+            if (!isLoginPagePath()) {
+                window.location.replace('index.html?reason=session_expired');
+            }
+            return;
+        }
         if (response.ok) {
             const data = await response.json();
             State.db.schoolYears = data.db.schoolYears || State.db.schoolYears;
@@ -879,10 +976,10 @@ async function loadSavedState() {
             }
         }
     } catch (error) {
-        console.warn('Unable to load database state, using local fallback', error);
+        console.warn('Unable to load database state, using session fallback', error);
 
-        // Fallback to local storage if API is down
-        const saved = localStorage.getItem('schedulerData');
+        // Fallback to sessionStorage only (RA 10173: never read persistent localStorage PII)
+        const saved = sessionStorage.getItem('schedulerData');
         if (saved) {
             try {
                 const savedData = JSON.parse(saved);
@@ -962,6 +1059,8 @@ function showErrorModal(title, message) {
     });
 }
 
+const PASSWORD_POLICY_HINT = 'Must be 8+ characters with uppercase (A-Z), lowercase (a-z), number (0-9), and special character (!@#$...).';
+
 function validatePassword(password) {
     if (!password || typeof password !== 'string') {
         return { valid: false, message: 'Password is required.' };
@@ -969,12 +1068,30 @@ function validatePassword(password) {
     if (password.length < 8) {
         return { valid: false, message: 'Password must be at least 8 characters long.' };
     }
+    if (password.length > 128) {
+        return { valid: false, message: 'Password must not exceed 128 characters.' };
+    }
+    if (!/[A-Z]/.test(password)) {
+        return { valid: false, message: 'Password must include at least one uppercase letter (A-Z).' };
+    }
+    if (!/[a-z]/.test(password)) {
+        return { valid: false, message: 'Password must include at least one lowercase letter (a-z).' };
+    }
+    if (!/[0-9]/.test(password)) {
+        return { valid: false, message: 'Password must include at least one number (0-9).' };
+    }
+    if (!/[^A-Za-z0-9\s]/.test(password)) {
+        return { valid: false, message: 'Password must include at least one special character (e.g., !@#$%^&*).' };
+    }
+    if (/\s/.test(password)) {
+        return { valid: false, message: 'Password must not contain spaces.' };
+    }
     return { valid: true };
 }
 
 const LOGIN_LOCK_INFO_KEY = 'loginLockInfo';
-const MAX_FAILED_LOGINS = 3;
-const LOGIN_LOCK_DURATION_MS = 10000;
+const MAX_FAILED_LOGINS = 5;
+const LOGIN_LOCK_DURATION_MS = 120000;
 
 function getLoginLockInfo() {
     const raw = sessionStorage.getItem(LOGIN_LOCK_INFO_KEY);
@@ -1077,12 +1194,6 @@ async function attemptLogin() {
         return;
     }
 
-    const passwordValidation = validatePassword(pass);
-    if (!passwordValidation.valid) {
-        recordLoginFailure(passwordValidation.message);
-        return;
-    }
-
     try {
         const response = await fetch('/api/login', {
             method: 'POST',
@@ -1094,6 +1205,7 @@ async function attemptLogin() {
 
         if (response.ok) {
             const data = await response.json();
+            clearSensitiveClientCaches();
             sessionStorage.setItem('loggedInUser', JSON.stringify({
                 username: data.username,
                 displayName: data.displayName,
@@ -1104,8 +1216,16 @@ async function attemptLogin() {
             if (errMsg) errMsg.classList.add('hidden');
             window.location.href = 'dashboard.html';
         } else {
-            const data = await response.json();
-            recordLoginFailure(data.error || "Invalid username or password.");
+            const data = await response.json().catch(() => ({}));
+            if (response.status === 429 && data.retryAfterSeconds) {
+                setLoginLockInfo({
+                    failedAttempts: MAX_FAILED_LOGINS,
+                    lockoutUntil: Date.now() + (Number(data.retryAfterSeconds) * 1000)
+                });
+                renderLoginLockState();
+            } else {
+                recordLoginFailure(data.error || "Invalid username or password.");
+            }
         }
     } catch (err) {
         console.error('Login request failed', err);
@@ -1138,7 +1258,8 @@ function openForgotPasswordModal() {
                 </div>
                 <div>
                     <label class="block text-sm font-semibold text-slate-700 mb-2">New Password</label>
-                    <input id="forgot-password-new" type="password" autocomplete="new-password" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]" placeholder="At least 8 characters" />
+                    <input id="forgot-password-new" type="password" autocomplete="new-password" class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-[#7f0000]" placeholder="8+ chars, A-Z, a-z, 0-9 & symbol" />
+                    <p class="text-[11px] text-slate-500 mt-1">${PASSWORD_POLICY_HINT}</p>
                 </div>
                 <div>
                     <label class="block text-sm font-semibold text-slate-700 mb-2">Confirm New Password</label>
@@ -1217,14 +1338,21 @@ function openForgotPasswordModal() {
 
 window.openForgotPasswordModal = openForgotPasswordModal;
 
-function logout() {
-    fetch('/api/logout', {
-        method: 'POST',
-        headers: getAuthHeaders()
-    }).catch(() => undefined);
-    sessionStorage.removeItem('loggedInUser');
-    window.location.href = 'index.html';
+async function logout(reason = '') {
+    try {
+        const headers = getAuthHeaders();
+        if (headers.Authorization) {
+            await fetch('/api/logout', {
+                method: 'POST',
+                headers,
+                keepalive: true
+            }).catch(() => undefined);
+        }
+    } catch (_) { }
+    clearSensitiveClientCaches();
+    window.location.replace(reason ? `index.html?reason=${encodeURIComponent(reason)}` : 'index.html');
 }
+window.logout = logout;
 
 function getCurrentUserFromSession() {
     const userStr = sessionStorage.getItem('loggedInUser');
@@ -3909,6 +4037,10 @@ function closeModal() {
         clearInterval(window._forgotPasswordPollInterval);
         window._forgotPasswordPollInterval = null;
     }
+    if (window._auditTrailPollInterval) {
+        clearInterval(window._auditTrailPollInterval);
+        window._auditTrailPollInterval = null;
+    }
     const root = document.getElementById('global-modal-root');
     if (!root) return;
     root.classList.add('hidden');
@@ -5347,28 +5479,30 @@ function displaySelectedFacultyProfile() {
             
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div class="rounded-3xl bg-slate-50 p-4 border border-slate-200">
-                    <p class="text-xs uppercase text-slate-400 font-semibold">License No.</p>
-                    <p class="mt-2 font-bold text-gray-900">${faculty.licenseNumber || 'N/A'}</p>
+                    <p class="text-xs uppercase text-slate-400 font-semibold">License No. ${faculty.sensitiveFieldsMasked ? '<span class="ml-1 text-[10px] text-amber-700 font-bold">(RA 10173 Masked)</span>' : ''}</p>
+                    <p class="mt-2 font-bold text-gray-900">${escapeHtml(faculty.licenseNumber || 'N/A')}</p>
                 </div>
                 <div class="rounded-3xl bg-slate-50 p-4 border border-slate-200">
                     <p class="text-xs uppercase text-slate-400 font-semibold">National Certificate (NC)</p>
-                    <p class="mt-2 font-bold text-gray-900">${faculty.nationalCertificate || 'N/A'}</p>
+                    <p class="mt-2 font-bold text-gray-900">${escapeHtml(faculty.nationalCertificate || 'N/A')}</p>
                 </div>
                 <div class="rounded-3xl bg-slate-50 p-4 border border-slate-200">
                     <p class="text-xs uppercase text-slate-400 font-semibold">Nature of Appointment</p>
-                    <p class="mt-2 font-bold text-gray-900">${faculty.natureOfAppointment || 'N/A'}</p>
+                    <p class="mt-2 font-bold text-gray-900">${escapeHtml(faculty.natureOfAppointment || 'N/A')}</p>
                 </div>
                 <div class="rounded-3xl bg-slate-50 p-4 border border-slate-200">
                     <p class="text-xs uppercase text-slate-400 font-semibold">Classification & Rank</p>
-                    <p class="mt-2 font-bold text-gray-900">${faculty.classification || 'N/A'} • ${rankLabel}</p>
+                    <p class="mt-2 font-bold text-gray-900">${escapeHtml(faculty.classification || 'N/A')} • ${escapeHtml(rankLabel)}</p>
                 </div>
                 <div class="rounded-3xl bg-blue-50/50 p-4 border border-blue-100">
                     <p class="text-xs uppercase text-blue-700 font-semibold">Faculty Email</p>
-                    <p class="mt-2 font-bold text-blue-950 text-sm break-all">${faculty.email || 'N/A'}</p>
+                    <p class="mt-2 font-bold text-blue-950 text-sm break-all">${escapeHtml(faculty.email || 'N/A')}</p>
                 </div>
                 <div class="rounded-3xl bg-emerald-50/50 p-4 border border-emerald-100">
                     <p class="text-xs uppercase text-emerald-700 font-semibold">Rate / Day</p>
-                    <p class="mt-2 font-bold text-emerald-900 text-base">₱${Number(faculty.ratePerDay || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+                    ${(faculty.sensitiveFieldsMasked || faculty.ratePerDay === null)
+                        ? '<p class="mt-2 text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-1.5 w-fit">🔒 Restricted — Academic Head Only (RA 10173)</p>'
+                        : `<p class="mt-2 font-bold text-emerald-900 text-base">₱${Number(faculty.ratePerDay || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>`}
                 </div>
             </div>
 
@@ -5616,6 +5750,13 @@ function saveFacultyProfileUpdate() {
 }
 
 async function saveNewFacultyProfile() {
+    const privacyConsentBox = document.getElementById('new-faculty-privacy-consent');
+    if (privacyConsentBox && !privacyConsentBox.checked) {
+        showBanner('Please confirm the RA 10173 Data Privacy Act acknowledgment before saving this faculty profile.', 'error');
+        privacyConsentBox.focus();
+        return;
+    }
+
     const name = document.getElementById('new-faculty-name')?.value.trim();
     if (!name) {
         showBanner('Please enter the faculty name.', 'error');
@@ -7046,6 +7187,7 @@ function createXLSX(rows, filename, sheetName, options = {}) {
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
     XLSX.writeFile(workbook, `${filename}.xlsx`);
+    logClientAuditEvent('EXCEL_EXPORTED', 'Data Export', `${filename}.xlsx`, `Exported Excel workbook (${sheetName}).`);
 }
 
 function matchesSemester(load, semester) {
@@ -7224,7 +7366,9 @@ function exportFacultyProfileExcel() {
         ['National Certificate', faculty.nationalCertificate || 'N/A'],
         ['Nature of Appointment', faculty.natureOfAppointment || 'N/A'],
         ['Extension', faculty.extension || 'N/A'],
-        ['Rate / Day', `₱${Number(faculty.ratePerDay || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
+        ['Rate / Day', (faculty.sensitiveFieldsMasked || faculty.ratePerDay === null)
+            ? '[Restricted - Academic Head Only]'
+            : `₱${Number(faculty.ratePerDay || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`],
         [`Subject Loaded - First Semester (${syLabel})`, firstSemSummary],
         [`Subject Loaded - Second Semester (${syLabel})`, secondSemSummary],
         ['Remarks', faculty.remarks || 'N/A'],
@@ -7272,6 +7416,17 @@ async function initApp() {
     if (typeof injectSystemGuideButton === 'function') {
         injectSystemGuideButton();
     }
+
+    // Login page does not fetch confidential database records before authentication
+    if (isLoginPagePath()) {
+        return;
+    }
+
+    // Strictly enforce authentication on all non-login pages
+    if (!enforceAuthenticatedRoute()) {
+        return;
+    }
+
     await loadSavedState();
     try {
         const settings = await apiFetch('/api/settings');
@@ -7284,10 +7439,11 @@ async function initApp() {
     initializeSystemModules();
     updateSidebarUser();
 
-    // Sync cross-device change requests immediately on load & start real-time background polling
+    // Sync cross-device change requests immediately on load, start real-time polling & RA 10173 idle timeout
     if (getCurrentUserFromSession()?.token) {
         await syncApprovalsFromServer({ notify: false });
         startCrossDeviceSync();
+        startInactivitySessionMonitor();
     }
 
     State.isLoaded = true;
@@ -7319,6 +7475,7 @@ function generateAndDownloadXLSX(filename, data, headers) {
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, "Sheet1");
     XLSX.writeFile(workbook, `${finalFilename}.xlsx`);
+    logClientAuditEvent('EXCEL_EXPORTED', 'Data Export', `${finalFilename}.xlsx`, `Exported report (${data.length} rows).`);
 }
 
 function exportFacultyWorkloadReport() {
@@ -7473,6 +7630,11 @@ function apiFetch(url, options = {}) {
     };
     return fetch(url, { ...options, headers })
         .then(async res => {
+            if (res.status === 401 && !isLoginPagePath()) {
+                clearSensitiveClientCaches();
+                window.location.replace('index.html?reason=session_expired');
+                throw new Error('Session expired. Please log in again.');
+            }
             if (!res.ok) {
                 const body = await res.json().catch(() => ({}));
                 throw new Error(body.message || body.error || `HTTP error ${res.status}`);
@@ -7519,7 +7681,11 @@ function updateSidebarUser() {
                 openAccountSettingsMenuModal();
             };
             if (logoutLink) {
-                logoutLink.onclick = (event) => { event.stopPropagation(); };
+                logoutLink.onclick = (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    logout();
+                };
             }
         }
     }
@@ -7567,7 +7733,13 @@ function openAccountSettingsMenuModal() {
                 </span>
                 <span id="settings-forgot-pw-badge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200"></span>
             </button>
+            <button onclick="closeModal(); setTimeout(openAuditTrailModal, 150)" class="w-full text-left px-4 py-3 rounded-xl bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-sm font-medium text-slate-700 flex items-center gap-3 transition-all">
+                <i data-lucide="clipboard-list" class="w-4 h-4 text-slate-400"></i> Administrative Audit Trail
+            </button>
             ` : ''}
+            <button onclick="closeModal(); setTimeout(openDataPrivacyNoticeModal, 150)" class="w-full text-left px-4 py-3 rounded-xl bg-emerald-50/60 border border-emerald-200 hover:border-emerald-300 hover:bg-emerald-50 text-sm font-medium text-emerald-900 flex items-center gap-3 transition-all">
+                <i data-lucide="shield-check" class="w-4 h-4 text-emerald-700"></i> Data Privacy Policy (RA 10173)
+            </button>
         </div>
     `;
     openModal({
@@ -7615,7 +7787,8 @@ function openChangeCredentialsModal() {
             </div>
             <div>
                 <label class="block text-xs font-semibold text-slate-500 uppercase mb-2">New Password (Leave blank to keep current)</label>
-                <input id="cred-new-password" type="password" class="w-full rounded-2xl border border-slate-300 p-3 text-sm focus:border-[#7f0000] focus:ring-1 focus:ring-[#7f0000] outline-none" placeholder="Enter new password">
+                <input id="cred-new-password" type="password" class="w-full rounded-2xl border border-slate-300 p-3 text-sm focus:border-[#7f0000] focus:ring-1 focus:ring-[#7f0000] outline-none" placeholder="8+ chars, A-Z, a-z, 0-9 & symbol">
+                <p class="text-[11px] text-slate-500 mt-1">${PASSWORD_POLICY_HINT}</p>
             </div>
         </div>
     `;
@@ -7641,6 +7814,14 @@ function openChangeCredentialsModal() {
                 errDiv.classList.remove('hidden');
                 return;
             }
+            if (newPassword && newPassword.trim() !== '') {
+                const pwCheck = validatePassword(newPassword);
+                if (!pwCheck.valid) {
+                    errDiv.textContent = pwCheck.message;
+                    errDiv.classList.remove('hidden');
+                    return;
+                }
+            }
 
             try {
                 await apiFetch('/api/users/me/credentials', {
@@ -7653,7 +7834,7 @@ function openChangeCredentialsModal() {
                 });
                 showBanner('Credentials updated successfully. Please log in again.', 'success');
                 closeModal();
-                setTimeout(() => { window.location.href = 'index.html'; }, 1500);
+                setTimeout(() => { logout(); }, 1200);
             } catch (err) {
                 errDiv.textContent = err.message || 'Failed to update credentials.';
                 errDiv.classList.remove('hidden');
@@ -7770,8 +7951,13 @@ function openUserFormModal(existingUsername = null, existingRole = 'Academic Aid
                 </select>
             </div>
             <div>
+                <label class="block text-xs font-semibold text-slate-500 uppercase mb-2">Recovery ID Number (Optional — auto-generated if blank)</label>
+                <input id="user-form-id-number" type="text" class="w-full rounded-2xl border border-slate-300 p-3 text-sm focus:border-[#7f0000] focus:ring-1 focus:ring-[#7f0000] outline-none" placeholder="e.g. PUP-2026-001 (leave blank to auto-generate)">
+            </div>
+            <div>
                 <label class="block text-xs font-semibold text-slate-500 uppercase mb-2">Password ${isEdit ? '(Leave blank to keep current)' : ''}</label>
-                <input id="user-form-password" type="password" class="w-full rounded-2xl border border-slate-300 p-3 text-sm focus:border-[#7f0000] focus:ring-1 focus:ring-[#7f0000] outline-none" placeholder="${isEdit ? 'Enter new password' : 'Enter password'}">
+                <input id="user-form-password" type="password" class="w-full rounded-2xl border border-slate-300 p-3 text-sm focus:border-[#7f0000] focus:ring-1 focus:ring-[#7f0000] outline-none" placeholder="${isEdit ? '8+ chars, A-Z, a-z, 0-9 & symbol' : '8+ chars, A-Z, a-z, 0-9 & symbol'}">
+                <p class="text-[11px] text-slate-500 mt-1">${PASSWORD_POLICY_HINT}</p>
             </div>
         </div>
     `;
@@ -7785,6 +7971,7 @@ function openUserFormModal(existingUsername = null, existingRole = 'Academic Aid
             const username = document.getElementById('user-form-username').value.trim();
             const role = document.getElementById('user-form-role').value;
             const displayName = document.getElementById('user-form-display-name').value.trim();
+            const idNumber = document.getElementById('user-form-id-number')?.value.trim() || '';
             const password = document.getElementById('user-form-password').value;
             const errDiv = document.getElementById('user-form-error');
 
@@ -7798,17 +7985,32 @@ function openUserFormModal(existingUsername = null, existingRole = 'Academic Aid
                 errDiv.classList.remove('hidden');
                 return;
             }
+            if (password && password.trim() !== '') {
+                const pwCheck = validatePassword(password);
+                if (!pwCheck.valid) {
+                    errDiv.textContent = pwCheck.message;
+                    errDiv.classList.remove('hidden');
+                    return;
+                }
+            }
 
             try {
                 const url = isEdit ? `/api/users/${encodeURIComponent(existingUsername)}` : '/api/users';
                 const method = isEdit ? 'PATCH' : 'POST';
                 const payload = { role, display_name: displayName };
+                if (idNumber) payload.id_number = idNumber;
                 if (password) payload.password = password;
                 if (!isEdit) payload.username = username;
 
-                await apiFetch(url, { method, body: JSON.stringify(payload) });
+                const res = await apiFetch(url, { method, body: JSON.stringify(payload) });
 
-                showBanner(`User ${isEdit ? 'updated' : 'created'} successfully`, 'success');
+                showBanner(
+                    !isEdit && res?.id_number
+                        ? `User created! Assigned Recovery ID: ${res.id_number}`
+                        : `User ${isEdit ? 'updated' : 'created'} successfully`,
+                    'success',
+                    6000
+                );
                 closeModal();
                 setTimeout(openUserManagementModal, 150);
             } catch (err) {
@@ -8392,8 +8594,9 @@ function openForgotPasswordUserRecoveryModal(username) {
                     <input id="fp-admin-id-number" type="text" value="${escapeHtml(user.id_number || '')}" placeholder="e.g. 2025-0001" class="w-full rounded-2xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-[#7f0000] focus:ring-1 focus:ring-[#7f0000] outline-none" />
                 </div>
                 <div class="border-t border-slate-200 pt-3">
-                    <label class="block text-xs font-semibold text-slate-500 uppercase mb-1.5">Direct Password Reset (Optional — min. 8 characters)</label>
+                    <label class="block text-xs font-semibold text-slate-500 uppercase mb-1.5">Direct Password Reset (Optional — Strong Password Policy)</label>
                     <input id="fp-admin-new-password" type="password" autocomplete="new-password" placeholder="Leave blank to keep current password" class="w-full rounded-2xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-[#7f0000] focus:ring-1 focus:ring-[#7f0000] outline-none" />
+                    <p class="text-[11px] text-slate-500 mt-1">${PASSWORD_POLICY_HINT}</p>
                 </div>
                 <div>
                     <label class="block text-xs font-semibold text-slate-500 uppercase mb-1.5">Confirm New Password</label>
@@ -8410,9 +8613,10 @@ function openForgotPasswordUserRecoveryModal(username) {
             if (errDiv) errDiv.classList.add('hidden');
 
             if (newPassword) {
-                if (newPassword.length < 8) {
+                const pwCheck = validatePassword(newPassword);
+                if (!pwCheck.valid) {
                     if (errDiv) {
-                        errDiv.textContent = 'New password must be at least 8 characters long.';
+                        errDiv.textContent = pwCheck.message;
                         errDiv.classList.remove('hidden');
                     }
                     return;
@@ -8640,6 +8844,10 @@ function openManageForgotPasswordModal() {
     if (window._forgotPasswordPollInterval) {
         clearInterval(window._forgotPasswordPollInterval);
         window._forgotPasswordPollInterval = null;
+    }
+    if (window._auditTrailPollInterval) {
+        clearInterval(window._auditTrailPollInterval);
+        window._auditTrailPollInterval = null;
     }
 
     const activeTab = window._forgotPasswordState.tab || 'requests';
@@ -9571,173 +9779,6 @@ function openEmailAllFacultyWorkloadsModal() {
                 </div>
 
                 <div>
-                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Email Subject Line</label>
-                    <input type="text" id="batch-email-subject" value="${escapeHtml(defaultSubjectTemplate)}" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-[#7f0000]" />
-                </div>
-
-                <div>
-                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">General Notes / Instructions (Optional)</label>
-                    <textarea id="batch-email-notes" rows="2" placeholder="e.g. Please confirm your availability and acknowledge receipt of your official workload assignment." class="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-700 outline-none focus:ring-2 focus:ring-[#7f0000]"></textarea>
-                </div>
-
-                <!-- Recipient Faculty Table -->
-                <div>
-                    <div class="flex items-center justify-between mb-2">
-                        <label class="text-xs font-bold text-slate-700 uppercase">Select Recipients (${facultyList.length} Professors Total)</label>
-                        <div class="flex items-center gap-2">
-                            <button type="button" onclick="toggleSelectAllBatchFaculty(true)" class="text-[10px] text-emerald-700 hover:text-emerald-900 font-bold cursor-pointer">Select All Eligible</button>
-                            <span class="text-slate-300">&bull;</span>
-                            <button type="button" onclick="toggleSelectAllBatchFaculty(false)" class="text-[10px] text-slate-500 hover:text-slate-700 font-bold cursor-pointer">Deselect All</button>
-                        </div>
-                    </div>
-                    <div class="border border-slate-200 rounded-2xl overflow-hidden max-h-56 overflow-y-auto custom-scrollbar">
-                        <table class="w-full text-left">
-                            <thead class="bg-slate-100 text-[10px] uppercase font-bold text-slate-500 border-b border-slate-200 sticky top-0 z-10">
-                                <tr>
-                                    <th class="p-3 w-10 text-center">Select</th>
-                                    <th class="p-3">Faculty Professor</th>
-                                    <th class="p-3">Email in Profile</th>
-                                    <th class="p-3">Workload</th>
-                                    <th class="p-3 text-right">Status</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                ${facultyRowsHtml}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-
-                <!-- Progress container during send -->
-                <div id="batch-progress-box" class="hidden p-3.5 bg-blue-50 border border-blue-200 rounded-2xl">
-                    <div class="flex items-center justify-between text-xs font-bold text-blue-900 mb-1.5">
-                        <span id="batch-progress-label">Preparing dispatch...</span>
-                        <span id="batch-progress-percent">0%</span>
-                    </div>
-                    <div class="w-full bg-blue-200 rounded-full h-2 overflow-hidden">
-                        <div id="batch-progress-bar" class="bg-blue-600 h-2 rounded-full transition-all duration-300" style="width: 0%"></div>
-                    </div>
-                </div>
-
-                <!-- 1-Click Webmail BCC Bar -->
-                <div class="border-t border-slate-200 pt-3">
-                    <label class="block text-[11px] font-bold text-slate-600 uppercase mb-1.5 flex items-center gap-1.5">
-                        <i data-lucide="external-link" class="w-3.5 h-3.5 text-slate-400"></i>
-                        Or Open Webmail in 1-Click (BCC All Selected)
-                    </label>
-                    <div class="grid grid-cols-3 gap-2">
-                        <button type="button" onclick="dispatchBatchWebmailBcc('outlook')" class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#0078d4] hover:bg-[#0060aa] text-white text-xs font-semibold shadow-xs transition cursor-pointer">
-                            <i data-lucide="mail" class="w-3.5 h-3.5"></i>
-                            <span>PUP Outlook BCC</span>
-                        </button>
-                        <button type="button" onclick="dispatchBatchWebmailBcc('gmail')" class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#ea4335] hover:bg-[#d93025] text-white text-xs font-semibold shadow-xs transition cursor-pointer">
-                            <i data-lucide="send" class="w-3.5 h-3.5"></i>
-                            <span>Gmail BCC</span>
-                        </button>
-                        <button type="button" onclick="dispatchBatchWebmailBcc('mailto')" class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-700 hover:bg-slate-800 text-white text-xs font-semibold shadow-xs transition cursor-pointer">
-                            <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
-                            <span>Mail App BCC</span>
-                        </button>
-                    </div>
-                </div>
-
-                <!-- Footer Action Buttons -->
-                <div class="flex items-center justify-end gap-3 pt-3 border-t border-slate-200">
-                    <button type="button" onclick="closeModal()" class="px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50 transition">
-                        Cancel
-                    </button>
-                    <button type="button" id="btn-batch-send-now" onclick="startBatchSendWorkloadEmails()" class="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow transition flex items-center gap-1.5">
-                        <i data-lucide="send" class="w-3.5 h-3.5"></i>
-                        <span>Send via System SMTP</span>
-                    </button>
-                </div>
-            </div>
-        `
-    });
-
-    window.updateBatchSelectedCount();
-    if (typeof lucide !== 'undefined') lucide.createIcons();
-
-    // Batch send execution engine
-    window.startBatchSendWorkloadEmails = async () => {
-        const selectedCheckboxes = Array.from(document.querySelectorAll('.batch-faculty-checkbox:checked'));
-        const selectedIds = selectedCheckboxes.map(cb => cb.dataset.id);
-        const selectedList = facultyList.filter(f => selectedIds.includes(String(f.id)) && f.hasEmail);
-
-        if (!selectedList.length) {
-            return showBanner('Please select at least one faculty member with a valid email to send.', 'error');
-        }
-
-        const subjectTemplate = document.getElementById('batch-email-subject')?.value.trim() || defaultSubjectTemplate;
-        const notes = document.getElementById('batch-email-notes')?.value.trim() || '';
-
-        const progressBox = document.getElementById('batch-progress-box');
-        const progressLabel = document.getElementById('batch-progress-label');
-        const progressPercent = document.getElementById('batch-progress-percent');
-        const progressBar = document.getElementById('batch-progress-bar');
-        const sendBtn = document.getElementById('btn-batch-send-now');
-
-        if (progressBox) progressBox.classList.remove('hidden');
-        if (sendBtn) {
-            sendBtn.disabled = true;
-            sendBtn.innerText = 'Dispatching...';
-            sendBtn.className = "px-5 py-2.5 rounded-xl bg-slate-400 text-white text-xs font-bold cursor-not-allowed";
-        }
-
-        let sentSuccessCount = 0;
-        let failedCount = 0;
-
-        for (let i = 0; i < selectedList.length; i++) {
-            const item = selectedList[i];
-            const currentNum = i + 1;
-            const percent = Math.round((currentNum / selectedList.length) * 100);
-
-            if (progressLabel) progressLabel.innerText = `Dispatching to ${item.name} (${currentNum}/${selectedList.length})...`;
-            if (progressPercent) progressPercent.innerText = `${percent}%`;
-            if (progressBar) progressBar.style.width = `${percent}%`;
-
-            const statusCell = document.getElementById(`batch-status-${item.id}`);
-            if (statusCell) {
-                statusCell.innerHTML = `<span class="inline-flex items-center text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider bg-blue-100 text-blue-700 animate-pulse">Sending...</span>`;
-            }
-
-            const personalizedSubject = `${subjectTemplate} - ${item.name}`;
-            const htmlBody = generateFacultyHtml(item, notes);
-
-            try {
-                const batchRes = await apiFetch('/api/emails', {
-                    method: 'POST',
-                    body: JSON.stringify({
-                        recipient: item.email,
-                        recipient_email: item.email,
-                        recipient_name: item.name,
-                        subject: personalizedSubject,
-                        body: htmlBody,
-                        status: 'sent'
-                    })
-                });
-
-                if (typeof recordEmailDispatched === 'function') {
-                    recordEmailDispatched(batchRes?.email || {
-                        id: batchRes?.id || Date.now(),
-                        recipient: item.email,
-                        recipient_email: item.email,
-                        recipient_name: item.name,
-                        subject: personalizedSubject,
-                        body: htmlBody,
-                        status: 'sent',
-                        created_at: new Date().toISOString()
-                    });
-                }
-
-                sentSuccessCount++;
-                if (statusCell) {
-                    statusCell.innerHTML = `<span class="inline-flex items-center text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider bg-emerald-100 text-emerald-700">Sent ✓</span>`;
-                }
-            } catch (err) {
-                console.error(`Failed to email ${item.name}:`, err);
-                failedCount++;
-                if (statusCell) {
                     statusCell.innerHTML = `<span class="inline-flex items-center text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider bg-rose-100 text-rose-700" title="${escapeHtml(err.message || 'Send failed')}">Failed</span>`;
                 }
             }
@@ -10551,6 +10592,328 @@ function injectSystemGuideButton() {
     if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 window.injectSystemGuideButton = injectSystemGuideButton;
+
+// ============================================================
+// INACTIVITY AUTO-LOGOUT MONITOR (RA 10173 TECHNICAL SECURITY)
+// ============================================================
+function startInactivitySessionMonitor() {
+    if (window._inactivityMonitorStarted || isLoginPagePath()) return;
+    window._inactivityMonitorStarted = true;
+
+    const IDLE_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes
+    const WARN_BEFORE_MS = 60 * 1000;       // warn 60 seconds prior
+    let lastActivityAt = Date.now();
+    let warned = false;
+
+    const markActive = () => {
+        lastActivityAt = Date.now();
+        warned = false;
+    };
+
+    ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart', 'click'].forEach(evt => {
+        window.addEventListener(evt, markActive, { passive: true });
+    });
+
+    setInterval(() => {
+        const user = getCurrentUserFromSession();
+        if (!user || !user.token) return;
+        const idleMs = Date.now() - lastActivityAt;
+        if (idleMs >= IDLE_TIMEOUT_MS) {
+            logout('idle_timeout');
+        } else if (!warned && idleMs >= (IDLE_TIMEOUT_MS - WARN_BEFORE_MS)) {
+            warned = true;
+            showBanner('For RA 10173 data security, you will be automatically signed out in 1 minute due to inactivity. Move your mouse or click to stay signed in.', 'info', 12000);
+        }
+    }, 10000);
+}
+window.startInactivitySessionMonitor = startInactivitySessionMonitor;
+
+// ============================================================
+// ADMINISTRATIVE AUDIT TRAIL VIEWER (ACADEMIC HEAD)
+// ============================================================
+window._auditTrailState = {
+    logs: [],
+    category: 'all',
+    search: ''
+};
+
+function renderAuditTrailContent() {
+    const tbody = document.getElementById('audit-trail-tbody');
+    const countBadge = document.getElementById('audit-trail-count');
+    const emptyEl = document.getElementById('audit-trail-empty');
+    if (!tbody) return;
+
+    const all = Array.isArray(window._auditTrailState.logs) ? window._auditTrailState.logs : [];
+    const cat = (window._auditTrailState.category || 'all').toLowerCase();
+    const q = (window._auditTrailState.search || '').toLowerCase().trim();
+
+    const filtered = all.filter(item => {
+        if (cat !== 'all' && String(item.category || '').toLowerCase() !== cat) return false;
+        if (q) {
+            const hay = `${item.actor_username || ''} ${item.actor_name || ''} ${item.actor_role || ''} ${item.action || ''} ${item.category || ''} ${item.target || ''} ${item.details || ''} ${item.ip_address || ''}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+        }
+        return true;
+    });
+
+    if (countBadge) countBadge.textContent = `${filtered.length} / ${all.length} events`;
+
+    if (filtered.length === 0) {
+        tbody.innerHTML = '';
+        if (emptyEl) emptyEl.classList.remove('hidden');
+        return;
+    }
+    if (emptyEl) emptyEl.classList.add('hidden');
+
+    tbody.innerHTML = filtered.map(log => {
+        const st = String(log.status || 'success').toLowerCase();
+        const statusCls = st === 'denied'
+            ? 'bg-amber-100 text-amber-800 border-amber-200'
+            : st === 'failed'
+                ? 'bg-rose-100 text-rose-800 border-rose-200'
+                : 'bg-emerald-100 text-emerald-800 border-emerald-200';
+        const roleCls = String(log.actor_role || '').toLowerCase().includes('head')
+            ? 'bg-purple-100 text-purple-700'
+            : String(log.actor_role || '').toLowerCase().includes('aide')
+                ? 'bg-blue-100 text-blue-700'
+                : 'bg-slate-100 text-slate-600';
+        const ts = log.timestamp ? new Date(log.timestamp).toLocaleString() : '—';
+        return `
+            <tr class="hover:bg-slate-50 transition align-top">
+                <td class="px-3 py-2.5 text-[11px] text-slate-500 whitespace-nowrap">${escapeHtml(ts)}</td>
+                <td class="px-3 py-2.5">
+                    <div class="text-xs font-bold text-slate-800">${escapeHtml(log.actor_username || 'system')}</div>
+                    <span class="inline-flex px-1.5 py-0.5 rounded text-[10px] font-semibold mt-0.5 ${roleCls}">${escapeHtml(log.actor_role || 'System')}</span>
+                </td>
+                <td class="px-3 py-2.5">
+                    <div class="text-[11px] font-bold text-slate-800 font-mono">${escapeHtml(log.action || '')}</div>
+                    <div class="flex items-center gap-1 mt-0.5">
+                        <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-600">${escapeHtml(log.category || 'General')}</span>
+                        <span class="px-1.5 py-0.5 rounded-full border text-[10px] font-bold uppercase ${statusCls}">${escapeHtml(st)}</span>
+                    </div>
+                </td>
+                <td class="px-3 py-2.5 text-xs text-slate-700">
+                    ${log.target ? `<div class="font-semibold text-slate-800">${escapeHtml(log.target)}</div>` : ''}
+                    <div class="text-[11px] text-slate-500 leading-snug mt-0.5">${escapeHtml(log.details || '')}</div>
+                </td>
+                <td class="px-3 py-2.5 text-[11px] font-mono text-slate-400 whitespace-nowrap">${escapeHtml(log.ip_address || '—')}</td>
+            </tr>
+        `;
+    }).join('');
+}
+
+async function refreshAuditTrail(silent = false) {
+    const icon = document.getElementById('audit-refresh-icon');
+    const statusEl = document.getElementById('audit-sync-status');
+    if (!silent && icon) icon.classList.add('animate-spin');
+    if (!silent && statusEl) statusEl.textContent = 'Syncing...';
+
+    try {
+        const data = await apiFetch('/api/audit-logs?limit=300');
+        window._auditTrailState.logs = Array.isArray(data?.logs) ? data.logs : [];
+        renderAuditTrailContent();
+        if (statusEl) {
+            const now = new Date();
+            statusEl.textContent = `Live (${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })})`;
+        }
+    } catch (err) {
+        console.warn('Audit trail fetch warning:', err);
+        if (statusEl) statusEl.textContent = 'Unable to load';
+    } finally {
+        if (icon) icon.classList.remove('animate-spin');
+    }
+}
+window.refreshAuditTrail = refreshAuditTrail;
+
+function setAuditTrailCategory(cat) {
+    window._auditTrailState.category = cat || 'all';
+    document.querySelectorAll('[data-audit-cat]').forEach(btn => {
+        const active = btn.dataset.auditCat === window._auditTrailState.category;
+        btn.className = active
+            ? 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#7f0000] text-white shadow-xs transition'
+            : 'px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white text-slate-600 hover:bg-slate-100 border border-slate-200 transition';
+    });
+    renderAuditTrailContent();
+}
+window.setAuditTrailCategory = setAuditTrailCategory;
+
+function filterAuditTrailSearch(val) {
+    window._auditTrailState.search = val || '';
+    renderAuditTrailContent();
+}
+window.filterAuditTrailSearch = filterAuditTrailSearch;
+
+function exportAuditTrailCsv() {
+    const rows = window._auditTrailState.logs || [];
+    if (!rows.length) {
+        return showBanner('No audit trail entries available to export.', 'error');
+    }
+    const headers = ['Timestamp', 'Actor Username', 'Actor Name', 'Role', 'Category', 'Action', 'Status', 'Target', 'Details', 'IP Address'];
+    const escapeCsv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const csvLines = [
+        headers.map(escapeCsv).join(','),
+        ...rows.map(r => [
+            r.timestamp, r.actor_username, r.actor_name, r.actor_role,
+            r.category, r.action, r.status, r.target, r.details, r.ip_address
+        ].map(escapeCsv).join(','))
+    ];
+    const blob = new Blob([csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `PUP_PQ_Audit_Trail_${new Date().toISOString().split('T')[0]}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    logClientAuditEvent('AUDIT_LOG_EXPORTED', 'Data Export', a.download, `Exported ${rows.length} audit trail records to CSV.`);
+    showBanner(`Exported ${rows.length} audit trail records to CSV.`, 'success');
+}
+window.exportAuditTrailCsv = exportAuditTrailCsv;
+
+function openAuditTrailModal() {
+    if (!isAcademicHeadUser()) {
+        return showBanner('Only the Academic Head can view the Administrative Audit Trail.', 'error');
+    }
+    if (window._auditTrailPollInterval) {
+        clearInterval(window._auditTrailPollInterval);
+        window._auditTrailPollInterval = null;
+    }
+    window._auditTrailState.category = 'all';
+    window._auditTrailState.search = '';
+
+    const categories = [
+        { key: 'all', label: 'All' },
+        { key: 'Authentication', label: 'Auth' },
+        { key: 'Faculty Management', label: 'Faculty' },
+        { key: 'Scheduling', label: 'Scheduling' },
+        { key: 'Program Resources', label: 'Programs' },
+        { key: 'File Management', label: 'Files' },
+        { key: 'User Management', label: 'Users' },
+        { key: 'Account Recovery', label: 'Recovery' },
+        { key: 'Approvals', label: 'Approvals' },
+        { key: 'Data Export', label: 'Exports' },
+        { key: 'Security', label: 'Security' }
+    ];
+
+    openModal({
+        title: 'Administrative Audit Trail',
+        body: `
+            <div class="space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-2xl p-3">
+                    <button type="button" onclick="closeModal(); setTimeout(openAccountSettingsMenuModal, 150)" class="flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900 bg-white border border-slate-200 px-3 py-1.5 rounded-xl shadow-xs transition">
+                        <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i> Return to Settings
+                    </button>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
+                            <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                            <span id="audit-sync-status">Live</span>
+                        </span>
+                        <span id="audit-trail-count" class="text-[11px] font-bold text-slate-500 bg-white border border-slate-200 px-2.5 py-1 rounded-full">0 events</span>
+                        <button type="button" onclick="refreshAuditTrail(false)" class="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 hover:text-slate-950 bg-white hover:bg-slate-100 border border-slate-200 px-2.5 py-1.5 rounded-xl transition">
+                            <i id="audit-refresh-icon" data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Refresh
+                        </button>
+                        <button type="button" onclick="exportAuditTrailCsv()" class="inline-flex items-center gap-1 text-xs font-bold text-white bg-[#7f0000] hover:bg-[#660000] px-3 py-1.5 rounded-xl transition">
+                            <i data-lucide="download" class="w-3.5 h-3.5"></i> Export CSV
+                        </button>
+                    </div>
+                </div>
+
+                <div class="space-y-2.5">
+                    <input type="text" oninput="filterAuditTrailSearch(this.value)" placeholder="Search by username, action, target, IP, or details..." class="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-800 outline-none focus:ring-2 focus:ring-[#7f0000]/30" />
+                    <div class="flex flex-wrap gap-1.5">
+                        ${categories.map(c => `
+                            <button type="button" data-audit-cat="${c.key}" onclick="setAuditTrailCategory('${c.key}')" class="${c.key === 'all' ? 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#7f0000] text-white shadow-xs transition' : 'px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white text-slate-600 hover:bg-slate-100 border border-slate-200 transition'}">${c.label}</button>
+                        `).join('')}
+                    </div>
+                </div>
+
+                <div class="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+                    <div class="max-h-96 overflow-auto">
+                        <table class="w-full text-left border-collapse">
+                            <thead class="bg-slate-50 border-b border-slate-200 text-[10px] uppercase font-bold text-slate-500 sticky top-0">
+                                <tr>
+                                    <th class="px-3 py-2.5">Timestamp</th>
+                                    <th class="px-3 py-2.5">Actor</th>
+                                    <th class="px-3 py-2.5">Action / Category</th>
+                                    <th class="px-3 py-2.5">Target &amp; Details</th>
+                                    <th class="px-3 py-2.5">IP</th>
+                                </tr>
+                            </thead>
+                            <tbody id="audit-trail-tbody" class="divide-y divide-slate-100"></tbody>
+                        </table>
+                        <div id="audit-trail-empty" class="hidden py-10 text-center text-xs text-slate-400">
+                            No matching administrative audit events recorded yet.
+                        </div>
+                    </div>
+                </div>
+                <p class="text-[11px] text-slate-500">Audit records are append-only and retained to comply with institutional accountability and RA 10173 (Data Privacy Act of 2012) IRR Rule VI security standards.</p>
+            </div>
+        `,
+        submitLabel: null,
+        cancelLabel: 'Close'
+    });
+
+    refreshAuditTrail(false);
+    window._auditTrailPollInterval = setInterval(() => {
+        if (document.getElementById('audit-trail-tbody')) {
+            refreshAuditTrail(true);
+        } else {
+            clearInterval(window._auditTrailPollInterval);
+            window._auditTrailPollInterval = null;
+        }
+    }, 6000);
+}
+window.openAuditTrailModal = openAuditTrailModal;
+
+// ============================================================
+// DATA PRIVACY ACT OF 2012 (RA 10173) NOTICE & COMPLIANCE MODAL
+// ============================================================
+function openDataPrivacyNoticeModal() {
+    openModal({
+        title: 'Data Privacy Notice — Republic Act No. 10173',
+        body: `
+            <div class="space-y-4 text-xs text-slate-700 leading-relaxed">
+                <div class="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 text-emerald-950">
+                    <p class="font-bold text-sm flex items-center gap-2">
+                        <i data-lucide="shield-check" class="w-4 h-4 text-emerald-700"></i>
+                        Polytechnic University of the Philippines — Parañaque City Campus
+                    </p>
+                    <p class="mt-1">This Workload &amp; Scheduling Management System complies with the <strong>Data Privacy Act of 2012 (Republic Act No. 10173)</strong> and its Implementing Rules and Regulations (IRR).</p>
+                </div>
+
+                <div class="space-y-2">
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-slate-900">1. Personal &amp; Sensitive Personal Information Collected</h4>
+                    <p>To manage official academic workloads, timetables, and payroll verification, the system processes faculty names, institutional/personal email addresses, educational attainment, PRC license numbers, specializations, teaching preferences, compensation rates, and authorized administrator account credentials.</p>
+                </div>
+
+                <div class="space-y-2">
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-slate-900">2. Purpose &amp; Lawful Basis of Processing</h4>
+                    <p>Information is processed strictly for legitimate educational administration: assigning teaching loads, verifying subject qualifications, generating official PUP workload/timetable reports, and dispatching schedule notifications to faculty and section officers.</p>
+                </div>
+
+                <div class="space-y-2">
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-slate-900">3. Technical &amp; Organizational Security Safeguards</h4>
+                    <ul class="list-disc pl-5 space-y-1">
+                        <li><strong>Authentication &amp; RBAC:</strong> Authenticated JWT sessions are strictly required before viewing confidential faculty or scheduling data. Administrative operations are restricted to the <strong>Academic Head</strong>.</li>
+                        <li><strong>Data Minimization &amp; Masking:</strong> Sensitive compensation rates and PRC license numbers are automatically masked/restricted for non-Head accounts.</li>
+                        <li><strong>Credential &amp; Session Security:</strong> Passwords are hashed using bcrypt, enforce strong complexity rules, are protected by server-side brute-force lockout, and sessions auto-expire after 15 minutes of inactivity.</li>
+                        <li><strong>Zero Persistent Device PII:</strong> Confidential records are never stored permanently in browser localStorage and are purged immediately upon logout or tab closure.</li>
+                        <li><strong>Immutable Audit Trail:</strong> Logins, record updates, file operations, and data exports are logged for accountability under RA 10173 IRR Rule VI.</li>
+                    </ul>
+                </div>
+
+                <div class="space-y-2">
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-slate-900">4. Data Retention &amp; Your Rights as a Data Subject (Sec. 16)</h4>
+                    <p>Academic records are retained only for the duration required by PUP academic and auditing policies, after which they are securely archived or disposed of. Data subjects hold the right to be informed, to access, to rectify inaccurate data, to object, and to request erasure or blocking of records through the <strong>Academic Head Office</strong> or the <strong>PUP Data Protection Officer (dpo@pup.edu.ph)</strong>.</p>
+                </div>
+            </div>
+        `,
+        submitLabel: null,
+        cancelLabel: 'I Understand'
+    });
+}
+window.openDataPrivacyNoticeModal = openDataPrivacyNoticeModal;
 
 document.addEventListener('DOMContentLoaded', initApp);
 // ✅ End of file. No extra brackets here.

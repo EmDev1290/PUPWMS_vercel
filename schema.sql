@@ -139,6 +139,33 @@ CREATE TABLE IF NOT EXISTS `emails` (
     `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS `password_reset_requests` (
+    `id` VARCHAR(100) NOT NULL PRIMARY KEY,
+    `username` VARCHAR(100) NOT NULL,
+    `display_name` VARCHAR(255) DEFAULT '',
+    `id_number` VARCHAR(100) DEFAULT '',
+    `role` VARCHAR(100) DEFAULT 'Academic Aide',
+    `status` VARCHAR(50) NOT NULL DEFAULT 'pending',
+    `requested_password_hash` VARCHAR(255) DEFAULT '',
+    `created_at` VARCHAR(64) NOT NULL,
+    `reviewed_by` VARCHAR(255) DEFAULT '',
+    `reviewed_at` VARCHAR(64) DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS `audit_logs` (
+    `id` VARCHAR(100) NOT NULL PRIMARY KEY,
+    `timestamp` VARCHAR(64) NOT NULL,
+    `actor_username` VARCHAR(100) DEFAULT 'system',
+    `actor_name` VARCHAR(255) DEFAULT 'System',
+    `actor_role` VARCHAR(100) DEFAULT 'System',
+    `action` VARCHAR(100) NOT NULL,
+    `category` VARCHAR(64) DEFAULT 'General',
+    `target` VARCHAR(255) DEFAULT '',
+    `details` TEXT DEFAULT NULL,
+    `ip_address` VARCHAR(100) DEFAULT '',
+    `status` VARCHAR(32) DEFAULT 'success'
+);
+
 -- 4. Seed Data
 -- Temporary demo records intentionally left blank so the system starts empty and loads data from the real database only.
 

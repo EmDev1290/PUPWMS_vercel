@@ -4,14 +4,13 @@ const apiController = require('../controllers/api.controller');
 const verifyToken = require('../middleware/auth');
 const requireAcademicHead = verifyToken.requireAcademicHead;
 
-// Note: getInitialState might need to be accessible before full login in some apps, 
-// but since this is an admin dashboard it should probably be protected.
-router.get('/initial-state', apiController.getInitialState);
+// Authentication is strictly required before accessing confidential faculty & scheduling data (RA 10173)
+router.get('/initial-state', verifyToken, apiController.getInitialState);
 
 router.post('/rooms', verifyToken, requireAcademicHead, apiController.createRoom);
 router.delete('/rooms', verifyToken, requireAcademicHead, apiController.deleteRoom);
 
-router.get('/school-years', apiController.getSchoolYears);
+router.get('/school-years', verifyToken, apiController.getSchoolYears);
 router.post('/school-years', verifyToken, apiController.createSchoolYear);
 router.delete('/school-years/:name', verifyToken, requireAcademicHead, apiController.deleteSchoolYear);
 router.delete('/school-years', verifyToken, requireAcademicHead, apiController.deleteSchoolYear);
@@ -54,5 +53,9 @@ router.post('/forgot-password-requests/:id/approve', verifyToken, requireAcademi
 router.post('/forgot-password-requests/:id/reject', verifyToken, requireAcademicHead, apiController.rejectForgotPasswordRequest);
 router.delete('/forgot-password-requests/:id', verifyToken, requireAcademicHead, apiController.deleteForgotPasswordRequest);
 router.post('/forgot-password-reset-user', verifyToken, requireAcademicHead, apiController.adminResetUserPassword);
+
+// Administrative Audit Trail API
+router.get('/audit-logs', verifyToken, requireAcademicHead, apiController.getAuditLogs);
+router.post('/audit-logs/client', verifyToken, apiController.createClientAuditLog);
 
 module.exports = router;

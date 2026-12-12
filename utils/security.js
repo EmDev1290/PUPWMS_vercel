@@ -1,0 +1,231 @@
+const crypto = require('crypto');
+const knex = require('../config/database');
+
+// ============================================================
+// 1. ROLE-BASED ACCESS CONTROL (RBAC) HELPER
+// ============================================================
+function isAcademicHeadRole(user) {
+    if (!user) return false;
+    const role = String(user.role || '').toLowerCase();
+    const username = String(user.username || '').toLowerCase();
+    return role.includes('head') || role.includes('academic head') || username === 'head_pq';
+}
+
+// ============================================================
+// 2. STRONG PASSWORD POLICY & RECOVERY ID GENERATOR
+// ============================================================
+function validateStrongPassword(password) {
+    if (!password || typeof password !== 'string') {
+        return { valid: false, message: 'Password is required.' };
+    }
+    if (password.length < 8) {
+        return { valid: false, message: 'Password must be at least 8 characters long.' };
+    }
+    if (password.length > 128) {
+        return { valid: false, message: 'Password must not exceed 128 characters.' };
+    }
+    if (!/[A-Z]/.test(password)) {
+        return { valid: false, message: 'Password must include at least one uppercase letter (A-Z).' };
+    }
+    if (!/[a-z]/.test(password)) {
+        return { valid: false, message: 'Password must include at least one lowercase letter (a-z).' };
+    }
+    if (!/[0-9]/.test(password)) {
+        return { valid: false, message: 'Password must include at least one number (0-9).' };
+    }
+    if (!/[^A-Za-z0-9\s]/.test(password)) {
+        return { valid: false, message: 'Password must include at least one special character (e.g., !@#$%^&*).' };
+    }
+    if (/\s/.test(password)) {
+        return { valid: false, message: 'Password must not contain spaces.' };
+    }
+    return { valid: true };
+}
+
+function generateRecoveryId() {
+    const num = crypto.randomInt(100000, 999999);
+    return `PUP-${num}`;
+}
+
+// ============================================================
+// 3. SERVER-SIDE BRUTE-FORCE LOCKOUT / RATE LIMITER
+// ============================================================
+const rateLimitBuckets = new Map();
+
+function getClientIp(req) {
+    if (!req) return 'unknown';
+    const fwd = req.headers && (req.headers['x-forwarded-for'] || req.headers['x-real-ip']);
+    if (fwd) return String(fwd).split(',')[0].trim();
+    return req.ip || req.socket?.remoteAddress || 'unknown';
+}
+
+function getBucketMap(bucketName) {
+    if (!rateLimitBuckets.has(bucketName)) {
+        rateLimitBuckets.set(bucketName, new Map());
+    }
+    return rateLimitBuckets.get(bucketName);
+}
+
+function checkRateLimit(bucketName, key) {
+    const map = getBucketMap(bucketName);
+    const entry = map.get(key);
+    const now = Date.now();
+    if (!entry) return { locked: false, remainingSeconds: 0, attempts: 0 };
+    if (entry.lockoutUntil && entry.lockoutUntil > now) {
+        return {
+            locked: true,
+            remainingSeconds: Math.ceil((entry.lockoutUntil - now) / 1000),
+            attempts: entry.attempts || 0
+        };
+    }
+    if (entry.lockoutUntil && entry.lockoutUntil <= now) {
+        map.delete(key);
+        return { locked: false, remainingSeconds: 0, attempts: 0 };
+    }
+    return { locked: false, remainingSeconds: 0, attempts: entry.attempts || 0 };
+}
+
+function recordRateLimitFailure(bucketName, key, maxAttempts = 5, lockDurationMs = 2 * 60 * 1000) {
+    const map = getBucketMap(bucketName);
+    const now = Date.now();
+    const existing = map.get(key) || { attempts: 0, lockoutUntil: 0, updatedAt: now };
+    existing.attempts = (existing.attempts || 0) + 1;
+    existing.updatedAt = now;
+
+    if (existing.attempts >= maxAttempts) {
+        existing.lockoutUntil = now + lockDurationMs;
+    }
+    map.set(key, existing);
+
+    // Periodic lightweight cleanup to keep memory bounded
+    if (map.size > 500) {
+        for (const [k, v] of map.entries()) {
+            if (now - (v.updatedAt || 0) > 30 * 60 * 1000 && (!v.lockoutUntil || v.lockoutUntil < now)) {
+                map.delete(k);
+            }
+        }
+    }
+
+    return {
+        locked: Boolean(existing.lockoutUntil && existing.lockoutUntil > now),
+        attempts: existing.attempts,
+        maxAttempts,
+        remainingAttempts: Math.max(0, maxAttempts - existing.attempts),
+        remainingSeconds: existing.lockoutUntil ? Math.ceil((existing.lockoutUntil - now) / 1000) : 0
+    };
+}
+
+function clearRateLimit(bucketName, key) {
+    const map = getBucketMap(bucketName);
+    map.delete(key);
+}
+
+// ============================================================
+// 4. RA 10173 DATA PRIVACY MINIMIZATION / MASKING HELPER
+// ============================================================
+function maskLicenseNumber(raw) {
+    const clean = String(raw || '').trim();
+    if (!clean) return '';
+    if (clean.length <= 3) return '•••';
+    return `${'•'.repeat(Math.min(6, clean.length - 3))}${clean.slice(-3)}`;
+}
+
+function applyPrivacyMinimizationToFaculty(facultyObj, isHead) {
+    if (!facultyObj || isHead) return facultyObj;
+    return {
+        ...facultyObj,
+        licenseNumber: maskLicenseNumber(facultyObj.licenseNumber),
+        ratePerDay: null,
+        ratePerMonth: null,
+        ratePerHour: null,
+        sensitiveFieldsMasked: true
+    };
+}
+
+// ============================================================
+// 5. UNIFIED ADMINISTRATIVE AUDIT TRAIL LOGGER
+// ============================================================
+let mysqlAuditTableChecked = false;
+
+async function ensureMySqlAuditTable() {
+    if (mysqlAuditTableChecked || knex.isMySqlAvailable() === false) return;
+    try {
+        const exists = await knex.schema.hasTable('audit_logs');
+        if (!exists) {
+            await knex.schema.createTable('audit_logs', table => {
+                table.string('id', 100).primary();
+                table.string('timestamp', 64).notNullable();
+                table.string('actor_username', 100).defaultTo('system');
+                table.string('actor_name', 255).defaultTo('System');
+                table.string('actor_role', 100).defaultTo('System');
+                table.string('action', 100).notNullable();
+                table.string('category', 64).defaultTo('General');
+                table.string('target', 255).defaultTo('');
+                table.text('details');
+                table.string('ip_address', 100).defaultTo('');
+                table.string('status', 32).defaultTo('success');
+            });
+        }
+        mysqlAuditTableChecked = true;
+    } catch (err) {
+        knex.setMySqlUnavailable();
+    }
+}
+
+async function logAuditEvent(req, options = {}) {
+    try {
+        const actor = options.actorOverride || req?.user || {};
+        const nowIso = new Date().toISOString();
+        const id = `aud-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+        const entry = {
+            id,
+            timestamp: nowIso,
+            actor_username: String(actor.username || 'anonymous').slice(0, 100),
+            actor_name: String(actor.displayName || actor.display_name || actor.username || 'Anonymous').slice(0, 255),
+            actor_role: String(actor.role || 'Unauthenticated').slice(0, 100),
+            action: String(options.action || 'UNKNOWN_ACTION').slice(0, 100),
+            category: String(options.category || 'General').slice(0, 64),
+            target: String(options.target || '').slice(0, 255),
+            details: String(options.details || '').slice(0, 2000),
+            ip_address: String(getClientIp(req)).slice(0, 100),
+            status: String(options.status || 'success').slice(0, 32)
+        };
+
+        // Write to Cloud Firestore (primary on Render)
+        try {
+            const { db } = require('../config/firestore');
+            await db.collection('audit_logs').doc(id).set(entry);
+        } catch (fsErr) {
+            console.warn('Firestore audit log write warning:', fsErr.message);
+        }
+
+        // Write to MySQL when available
+        if (knex.isMySqlAvailable() !== false) {
+            try {
+                await ensureMySqlAuditTable();
+                await knex('audit_logs').insert(entry);
+            } catch (dbErr) {
+                knex.setMySqlUnavailable();
+            }
+        }
+
+        return entry;
+    } catch (err) {
+        console.warn('Audit log helper warning:', err.message);
+        return null;
+    }
+}
+
+module.exports = {
+    isAcademicHeadRole,
+    validateStrongPassword,
+    generateRecoveryId,
+    getClientIp,
+    checkRateLimit,
+    recordRateLimitFailure,
+    clearRateLimit,
+    maskLicenseNumber,
+    applyPrivacyMinimizationToFaculty,
+    ensureMySqlAuditTable,
+    logAuditEvent
+};

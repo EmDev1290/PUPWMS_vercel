@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -9,16 +10,19 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="../style/style.css" />
 </head>
+
 <body class="bg-gray-50 text-gray-800">
     <div class="flex h-screen overflow-hidden">
-        
+
         <!-- Sidebar Navigation -->
-        <aside class="w-80 bg-[#7f0000] text-white flex flex-col justify-between border-r border-[#660000] h-screen flex-shrink-0">
+        <aside
+            class="w-80 bg-[#7f0000] text-white flex flex-col justify-between border-r border-[#660000] h-screen flex-shrink-0">
             <div class="flex flex-col overflow-hidden">
                 <div class="p-6 flex items-center justify-between border-b border-[#660000] flex-shrink-0">
                     <div class="flex items-center gap-3">
                         <div class="w-10 h-10 rounded-full overflow-hidden bg-white flex-shrink-0">
-                            <img src="../style/PUP LOGO.png" onerror="this.src='https://placehold.co/150x150?text=PUP'" alt="Logo" class="w-full h-full object-cover">
+                            <img src="../style/PUP LOGO.png" onerror="this.src='https://placehold.co/150x150?text=PUP'"
+                                alt="Logo" class="w-full h-full object-cover">
                         </div>
                         <div>
                             <h2 class="text-sm font-bold tracking-wide uppercase">PUP PQ-SCHEDULER</h2>
@@ -27,72 +31,88 @@
                     </div>
                 </div>
                 <nav class="space-y-1 px-4 py-4 flex-shrink-0 overflow-y-auto custom-scrollbar">
-                    <a href="dashboard.html" class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
+                    <a href="dashboard.html"
+                        class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
                         <i data-lucide="grid" class="w-4 h-4 text-yellow-300"></i>
                         <span>Dashboard</span>
                     </a>
-                    <a href="program-resources.html" class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
+                    <a href="program-resources.html"
+                        class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
                         <i data-lucide="layers" class="w-4 h-4 text-yellow-300"></i>
                         <span>Program Resources</span>
                     </a>
-                    <a href="faculty-profile.html" class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
+                    <a href="faculty-profile.html"
+                        class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
                         <i data-lucide="user-check" class="w-4 h-4 text-yellow-300"></i>
                         <span>Faculty Profile</span>
                     </a>
-                    <a href="faculty-status.html" class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
+                    <a href="faculty-status.html"
+                        class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
                         <i data-lucide="list-check" class="w-4 h-4 text-yellow-300"></i>
                         <span>Faculty Status</span>
                     </a>
-                    <a href="faculty-loading.html" class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
+                    <a href="faculty-loading.html"
+                        class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
                         <i data-lucide="package" class="w-4 h-4 text-yellow-300"></i>
                         <span>Faculty Loading</span>
                     </a>
-                    <a href="faculty-workloads.html" class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
+                    <a href="faculty-workloads.html"
+                        class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
                         <i data-lucide="book-open" class="w-4 h-4 text-yellow-300"></i>
                         <span>Faculty Workloads</span>
                     </a>
-                    <a href="section-timetables.html" class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
+                    <a href="section-timetables.html"
+                        class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
                         <i data-lucide="calendar" class="w-4 h-4 text-yellow-300"></i>
                         <span>Section Timetables</span>
                     </a>
-                    <a href="room-schedules.html" class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
+                    <a href="room-schedules.html"
+                        class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
                         <i data-lucide="map-pin" class="w-4 h-4 text-yellow-300"></i>
                         <span>Room Schedules</span>
                     </a>
-                    <a href="room-management.html" class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
+                    <a href="room-management.html"
+                        class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
                         <i data-lucide="door-open" class="w-4 h-4 text-yellow-300"></i>
                         <span>Room Management</span>
                     </a>
-                    <a href="file-management.html" class="sidebar-item active-nav flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
+                    <a href="file-management.html"
+                        class="sidebar-item active-nav flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
                         <i data-lucide="folder-open" class="w-4 h-4 text-yellow-300"></i>
                         <span>File Management</span>
                     </a>
                 </nav>
             </div>
-            <div id="sidebar-user-block" class="p-2.5 bg-[#710000] border-t border-[#660000] cursor-pointer hover:bg-[#5a0000] transition-colors flex items-center justify-between gap-3">
+            <div id="sidebar-user-block"
+                class="p-2.5 bg-[#710000] border-t border-[#660000] cursor-pointer hover:bg-[#5a0000] transition-colors flex items-center justify-between gap-3">
                 <div class="min-w-0">
                     <p class="text-[9px] uppercase tracking-widest text-gray-300">ACADEMIC AIDE</p>
                     <p class="mt-0.5 truncate text-sm font-semibold text-white">aide_pq</p>
                 </div>
-                <a href="index.html" class="flex-shrink-0 text-[10px] font-semibold uppercase tracking-wide text-gray-100 hover:text-yellow-200">LOGOUT</a>
+                <a href="index.html"
+                    class="flex-shrink-0 text-[10px] font-semibold uppercase tracking-wide text-gray-100 hover:text-yellow-200">LOGOUT</a>
             </div>
         </aside>
 
         <!-- Main Content Panel -->
         <main class="flex-1 overflow-y-auto p-8 custom-scrollbar bg-slate-50">
-            
+
             <!-- Page Header Card -->
-            <div class="bg-white p-6 rounded-3xl shadow-sm border border-gray-100 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+            <div
+                class="bg-white p-6 rounded-3xl shadow-sm border border-gray-100 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                 <div>
                     <h2 class="text-3xl font-bold text-gray-900">File Management</h2>
-                    <p class="text-xs text-slate-500 mt-1">Upload &amp; sync spreadsheets, retrieve imported (old) files, or export all updated (new) system files in one click.</p>
+                    <p class="text-xs text-slate-500 mt-1">Upload &amp; sync spreadsheets, retrieve imported (old)
+                        files, or export all updated (new) system files in one click.</p>
                 </div>
                 <div class="flex flex-wrap items-center gap-2.5">
-                    <button type="button" id="header-export-old-btn" onclick="exportAllOldFiles()" class="px-4 py-2.5 rounded-2xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold shadow-sm transition flex items-center gap-2">
+                    <button type="button" id="header-export-old-btn" onclick="exportAllOldFiles()"
+                        class="px-4 py-2.5 rounded-2xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold shadow-sm transition flex items-center gap-2">
                         <i data-lucide="archive" class="w-4 h-4 text-amber-300"></i>
                         <span>Export Old Files</span>
                     </button>
-                    <button type="button" id="header-export-new-btn" onclick="openExportNewFilesModal()" class="px-4 py-2.5 rounded-2xl bg-[#7f0000] hover:bg-[#660000] text-white text-xs font-bold shadow-sm transition flex items-center gap-2">
+                    <button type="button" id="header-export-new-btn" onclick="openExportNewFilesModal()"
+                        class="px-4 py-2.5 rounded-2xl bg-[#7f0000] hover:bg-[#660000] text-white text-xs font-bold shadow-sm transition flex items-center gap-2">
                         <i data-lucide="download" class="w-4 h-4 text-amber-300"></i>
                         <span>Export New Files</span>
                     </button>
@@ -101,21 +121,23 @@
 
             <!-- Dashboard Split Layout -->
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-8 mt-8">
-                
+
                 <!-- Left: File Upload & Scanning Actions -->
                 <div class="space-y-8 lg:col-span-1">
-                    
+
                     <!-- File Drag & Drop Upload Card -->
                     <div class="bg-white p-6 rounded-3xl shadow-sm border border-gray-100">
                         <h3 class="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
                             <i data-lucide="upload-cloud" class="w-5 h-5 text-red-600"></i>Upload File
                         </h3>
-                        <div id="file-dropzone" class="border-2 border-dashed border-slate-200 rounded-2xl p-6 text-center cursor-pointer hover:border-red-400 hover:bg-red-50/10 transition-all">
+                        <div id="file-dropzone"
+                            class="border-2 border-dashed border-slate-200 rounded-2xl p-6 text-center cursor-pointer hover:border-red-400 hover:bg-red-50/10 transition-all">
                             <input type="file" id="file-input" class="hidden" accept=".xlsx,.ods" />
                             <i data-lucide="file-spreadsheet" class="w-10 h-10 text-slate-400 mx-auto mb-3"></i>
                             <p class="text-sm font-semibold text-slate-700">Drag & drop files here</p>
                             <p class="text-xs text-slate-400 mt-1">or click to browse from device</p>
-                            <p class="text-[10px] text-slate-400 mt-3 font-semibold uppercase">Supports .xlsx & .ods formats</p>
+                            <p class="text-[10px] text-slate-400 mt-3 font-semibold uppercase">Supports .xlsx & .ods
+                                formats</p>
                         </div>
                     </div>
 
@@ -126,9 +148,11 @@
                             <i data-lucide="refresh-cw" class="w-5 h-5 text-[#7f0000]"></i>Sync Database
                         </h3>
                         <p class="text-xs text-slate-500 mb-6 leading-relaxed">
-                            Scanning parses active spreadsheets inside the central folder to update faculty profiles, course curriculum (subjects, units, lec/lab), sections, and rooms. Schedules and faculty loading remain untouched for the scheduling process.
+                            Scanning parses active spreadsheets inside the central folder to update faculty profiles,
+                            course curriculum (subjects, units, lec/lab), sections, and rooms. Schedules and faculty
+                            loading remain untouched for the scheduling process.
                         </p>
-                        
+
                         <div class="bg-slate-50 rounded-2xl p-4 mb-6">
                             <div class="flex items-center justify-between text-xs text-slate-500 mb-2">
                                 <span>Last Synchronization:</span>
@@ -136,11 +160,13 @@
                             </div>
                             <div class="flex items-center justify-between text-xs text-slate-500">
                                 <span>Note:</span>
-                                <span class="font-semibold text-emerald-600">Be careful when syncing the database.</span>
+                                <span class="font-semibold text-emerald-600">Be careful when syncing the
+                                    database.</span>
                             </div>
                         </div>
 
-                        <button id="btn-trigger-scan" onclick="triggerDatabaseScan()" class="w-full bg-[#7f0000] text-white py-3 rounded-2xl text-sm font-bold shadow-md shadow-red-900/10 hover:bg-[#660000] hover:shadow-lg transition-all flex items-center justify-center gap-2">
+                        <button id="btn-trigger-scan" onclick="triggerDatabaseScan()"
+                            class="w-full bg-[#7f0000] text-white py-3 rounded-2xl text-sm font-bold shadow-md shadow-red-900/10 hover:bg-[#660000] hover:shadow-lg transition-all flex items-center justify-center gap-2">
                             <i data-lucide="play" class="w-4 h-4"></i>Scan and Sync Database
                         </button>
                     </div>
@@ -149,29 +175,35 @@
 
                 <!-- Right: Active Sheets Registry List & Export Hub -->
                 <div class="lg:col-span-2 space-y-8">
-                    
+
                     <!-- Export Old Files / Spreadsheet Directory Card -->
                     <div class="bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden">
                         <div class="p-6 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
                             <div>
                                 <h3 class="text-lg font-bold text-slate-800 flex items-center gap-2">
-                                    <i data-lucide="folder-open" class="w-5 h-5 text-yellow-500"></i>Spreadsheet Directory (Old / Imported Files)
+                                    <i data-lucide="folder-open" class="w-5 h-5 text-yellow-500"></i>Spreadsheet
+                                    Directory (Old / Imported Files)
                                 </h3>
-                                <p class="text-xs text-slate-400 mt-0.5">Download any original imported spreadsheet or export all imported files at once.</p>
+                                <p class="text-xs text-slate-400 mt-0.5">Download any original imported spreadsheet or
+                                    export all imported files at once.</p>
                             </div>
                             <div class="flex items-center gap-2">
-                                <span id="files-count-badge" class="bg-slate-100 text-slate-600 text-xs font-semibold px-2.5 py-1 rounded-full">0 Files</span>
-                                <button type="button" id="btn-export-all-old" onclick="exportAllOldFiles()" class="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-xs">
+                                <span id="files-count-badge"
+                                    class="bg-slate-100 text-slate-600 text-xs font-semibold px-2.5 py-1 rounded-full">0
+                                    Files</span>
+                                <button type="button" id="btn-export-all-old" onclick="exportAllOldFiles()"
+                                    class="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-xs">
                                     <i data-lucide="download-cloud" class="w-3.5 h-3.5 text-amber-300"></i>
                                     <span>Export Old Files (.ZIP)</span>
                                 </button>
                             </div>
                         </div>
-                        
+
                         <div class="overflow-x-auto">
                             <table class="w-full text-left border-collapse">
                                 <thead>
-                                    <tr class="bg-slate-50 text-[10px] uppercase font-bold text-slate-400 tracking-wider">
+                                    <tr
+                                        class="bg-slate-50 text-[10px] uppercase font-bold text-slate-400 tracking-wider">
                                         <th class="py-4 px-6">File Name</th>
                                         <th class="py-4 px-6 text-right">Size</th>
                                         <th class="py-4 px-6">Last Modified</th>
@@ -181,7 +213,8 @@
                                 <tbody id="files-list-table-body" class="divide-y divide-slate-100 text-sm">
                                     <tr>
                                         <td colspan="4" class="py-12 text-center text-slate-400">
-                                            <i data-lucide="loader" class="w-6 h-6 animate-spin mx-auto mb-2 text-slate-300"></i>
+                                            <i data-lucide="loader"
+                                                class="w-6 h-6 animate-spin mx-auto mb-2 text-slate-300"></i>
                                             Loading spreadsheets...
                                         </td>
                                     </tr>
@@ -198,30 +231,43 @@
     </div>
 
     <!-- Export New Files Modal -->
-    <div id="export-new-files-modal" onclick="if (event.target === this) closeExportNewFilesModal()" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-[950] hidden items-center justify-center p-4">
-        <div id="export-new-files-panel" class="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[90vh] overflow-hidden flex flex-col transform scale-95 opacity-0 transition-all duration-200">
-            <div class="p-6 border-b border-slate-100 flex items-start justify-between gap-4 bg-gradient-to-r from-emerald-50/70 via-white to-white flex-shrink-0">
+    <div id="export-new-files-modal" onclick="if (event.target === this) closeExportNewFilesModal()"
+        class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-[950] hidden items-center justify-center p-4">
+        <div id="export-new-files-panel"
+            class="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[90vh] overflow-hidden flex flex-col transform scale-95 opacity-0 transition-all duration-200">
+            <div
+                class="p-6 border-b border-slate-100 flex items-start justify-between gap-4 bg-gradient-to-r from-emerald-50/70 via-white to-white flex-shrink-0">
                 <div>
                     <h3 class="text-lg font-bold text-slate-900 flex items-center gap-2">
-                        <i data-lucide="file-check-2" class="w-5 h-5 text-emerald-600"></i>Export New Files (Updated System Spreadsheets)
+                        <i data-lucide="file-check-2" class="w-5 h-5 text-emerald-600"></i>Export New Files (Updated
+                        System Spreadsheets)
                     </h3>
-                    <p class="text-xs text-slate-500 mt-1">Generate and download all live Excel workbooks created and updated inside the system in one click.</p>
+                    <p class="text-xs text-slate-500 mt-1">Generate and download all live Excel workbooks created and
+                        updated inside the system in one click.</p>
                 </div>
-                <button type="button" onclick="closeExportNewFilesModal()" class="p-1.5 rounded-xl text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition" aria-label="Close modal">
+                <button type="button" onclick="closeExportNewFilesModal()"
+                    class="p-1.5 rounded-xl text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition"
+                    aria-label="Close modal">
                     <i data-lucide="x" class="w-5 h-5"></i>
                 </button>
             </div>
 
             <div class="p-6 space-y-5 overflow-y-auto custom-scrollbar">
                 <!-- Term Filter + One-Click Export All Action -->
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end bg-slate-50 border border-slate-200/80 rounded-2xl p-4">
+                <div
+                    class="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end bg-slate-50 border border-slate-200/80 rounded-2xl p-4">
                     <div>
-                        <label for="export-new-sy" class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Academic Year</label>
-                        <select id="export-new-sy" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-red-900 outline-none focus:ring-2 focus:ring-[#7f0000]/20"></select>
+                        <label for="export-new-sy"
+                            class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Academic
+                            Year</label>
+                        <select id="export-new-sy"
+                            class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-red-900 outline-none focus:ring-2 focus:ring-[#7f0000]/20"></select>
                     </div>
                     <div>
-                        <label for="export-new-semester" class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Semester</label>
-                        <select id="export-new-semester" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-red-900 outline-none focus:ring-2 focus:ring-[#7f0000]/20">
+                        <label for="export-new-semester"
+                            class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Semester</label>
+                        <select id="export-new-semester"
+                            class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-red-900 outline-none focus:ring-2 focus:ring-[#7f0000]/20">
                             <option value="All">All Semesters</option>
                             <option value="1">1st Semester</option>
                             <option value="2">2nd Semester</option>
@@ -229,7 +275,8 @@
                         </select>
                     </div>
                     <div>
-                        <button type="button" id="btn-export-all-new" onclick="exportAllNewFilesHandler()" class="w-full px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-md shadow-emerald-900/10 transition flex items-center justify-center gap-2">
+                        <button type="button" id="btn-export-all-new" onclick="exportAllNewFilesHandler()"
+                            class="w-full px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-md shadow-emerald-900/10 transition flex items-center justify-center gap-2">
                             <i data-lucide="package-check" class="w-4 h-4 flex-shrink-0"></i>
                             <span id="btn-export-all-new-label">Export All (.ZIP)</span>
                         </button>
@@ -237,7 +284,8 @@
                 </div>
 
                 <!-- Live Status Bar for Export Progress -->
-                <div id="export-new-status-bar" class="hidden rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800 flex items-center gap-2">
+                <div id="export-new-status-bar"
+                    class="hidden rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800 flex items-center gap-2">
                     <i data-lucide="loader" class="w-4 h-4 animate-spin text-emerald-600 flex-shrink-0"></i>
                     <span id="export-new-status-text">Preparing Excel files...</span>
                 </div>
@@ -245,72 +293,104 @@
                 <!-- Individual New System Files Quick-Download Grid -->
                 <div>
                     <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-                        <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Included Updated System Files (Click any to download individually)</span>
+                        <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Included Updated
+                            System Files (Click any to download individually)</span>
                         <span id="new-files-live-summary" class="text-[11px] font-semibold text-slate-500"></span>
                     </div>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <button type="button" onclick="exportIndividualNewFile('workload_summary')" class="text-left p-3.5 rounded-2xl border border-slate-200 bg-white hover:border-emerald-400 hover:bg-emerald-50/40 transition flex items-center justify-between gap-3 group">
+                        <button type="button" onclick="exportIndividualNewFile('workload_summary')"
+                            class="text-left p-3.5 rounded-2xl border border-slate-200 bg-white hover:border-emerald-400 hover:bg-emerald-50/40 transition flex items-center justify-between gap-3 group">
                             <div class="min-w-0">
-                                <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-900 truncate">Faculty Workload &amp; Rates Summary</div>
-                                <div class="text-[11px] text-slate-400 mt-0.5">All faculty loads &amp; daily rates (One Sheet)</div>
+                                <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-900 truncate">
+                                    Faculty Workload &amp; Rates Summary</div>
+                                <div class="text-[11px] text-slate-400 mt-0.5">All faculty loads &amp; daily rates (One
+                                    Sheet)</div>
                             </div>
-                            <i data-lucide="download" class="w-4 h-4 text-slate-400 group-hover:text-emerald-700 flex-shrink-0"></i>
+                            <i data-lucide="download"
+                                class="w-4 h-4 text-slate-400 group-hover:text-emerald-700 flex-shrink-0"></i>
                         </button>
-                        <button type="button" onclick="exportIndividualNewFile('faculty_workloads')" class="text-left p-3.5 rounded-2xl border border-slate-200 bg-white hover:border-emerald-400 hover:bg-emerald-50/40 transition flex items-center justify-between gap-3 group">
+                        <button type="button" onclick="exportIndividualNewFile('faculty_workloads')"
+                            class="text-left p-3.5 rounded-2xl border border-slate-200 bg-white hover:border-emerald-400 hover:bg-emerald-50/40 transition flex items-center justify-between gap-3 group">
                             <div class="min-w-0">
-                                <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-900 truncate">All Faculty Workloads</div>
-                                <div class="text-[11px] text-slate-400 mt-0.5">Individual timetable sheet per professor</div>
+                                <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-900 truncate">All
+                                    Faculty Workloads</div>
+                                <div class="text-[11px] text-slate-400 mt-0.5">Individual timetable sheet per professor
+                                </div>
                             </div>
-                            <i data-lucide="download" class="w-4 h-4 text-slate-400 group-hover:text-emerald-700 flex-shrink-0"></i>
+                            <i data-lucide="download"
+                                class="w-4 h-4 text-slate-400 group-hover:text-emerald-700 flex-shrink-0"></i>
                         </button>
-                        <button type="button" onclick="exportIndividualNewFile('faculty_profiles')" class="text-left p-3.5 rounded-2xl border border-slate-200 bg-white hover:border-emerald-400 hover:bg-emerald-50/40 transition flex items-center justify-between gap-3 group">
+                        <button type="button" onclick="exportIndividualNewFile('faculty_profiles')"
+                            class="text-left p-3.5 rounded-2xl border border-slate-200 bg-white hover:border-emerald-400 hover:bg-emerald-50/40 transition flex items-center justify-between gap-3 group">
                             <div class="min-w-0">
-                                <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-900 truncate">Faculty Profiles (All Programs)</div>
-                                <div class="text-[11px] text-slate-400 mt-0.5">Updated roster, emails &amp; subjects loaded</div>
+                                <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-900 truncate">
+                                    Faculty Profiles (All Programs)</div>
+                                <div class="text-[11px] text-slate-400 mt-0.5">Updated roster, emails &amp; subjects
+                                    loaded</div>
                             </div>
-                            <i data-lucide="download" class="w-4 h-4 text-slate-400 group-hover:text-emerald-700 flex-shrink-0"></i>
+                            <i data-lucide="download"
+                                class="w-4 h-4 text-slate-400 group-hover:text-emerald-700 flex-shrink-0"></i>
                         </button>
-                        <button type="button" onclick="exportIndividualNewFile('course_curriculum')" class="text-left p-3.5 rounded-2xl border border-slate-200 bg-white hover:border-emerald-400 hover:bg-emerald-50/40 transition flex items-center justify-between gap-3 group">
+                        <button type="button" onclick="exportIndividualNewFile('course_curriculum')"
+                            class="text-left p-3.5 rounded-2xl border border-slate-200 bg-white hover:border-emerald-400 hover:bg-emerald-50/40 transition flex items-center justify-between gap-3 group">
                             <div class="min-w-0">
-                                <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-900 truncate">Course Curriculum &amp; Offerings</div>
-                                <div class="text-[11px] text-slate-400 mt-0.5">All programs, Lec/Lab hours &amp; schedules</div>
+                                <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-900 truncate">
+                                    Course Curriculum &amp; Offerings</div>
+                                <div class="text-[11px] text-slate-400 mt-0.5">All programs, Lec/Lab hours &amp;
+                                    schedules</div>
                             </div>
-                            <i data-lucide="download" class="w-4 h-4 text-slate-400 group-hover:text-emerald-700 flex-shrink-0"></i>
+                            <i data-lucide="download"
+                                class="w-4 h-4 text-slate-400 group-hover:text-emerald-700 flex-shrink-0"></i>
                         </button>
-                        <button type="button" onclick="exportIndividualNewFile('section_timetables')" class="text-left p-3.5 rounded-2xl border border-slate-200 bg-white hover:border-emerald-400 hover:bg-emerald-50/40 transition flex items-center justify-between gap-3 group">
+                        <button type="button" onclick="exportIndividualNewFile('section_timetables')"
+                            class="text-left p-3.5 rounded-2xl border border-slate-200 bg-white hover:border-emerald-400 hover:bg-emerald-50/40 transition flex items-center justify-between gap-3 group">
                             <div class="min-w-0">
-                                <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-900 truncate">All Section Timetables</div>
-                                <div class="text-[11px] text-slate-400 mt-0.5">Weekly class grids for every section</div>
+                                <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-900 truncate">All
+                                    Section Timetables</div>
+                                <div class="text-[11px] text-slate-400 mt-0.5">Weekly class grids for every section
+                                </div>
                             </div>
-                            <i data-lucide="download" class="w-4 h-4 text-slate-400 group-hover:text-emerald-700 flex-shrink-0"></i>
+                            <i data-lucide="download"
+                                class="w-4 h-4 text-slate-400 group-hover:text-emerald-700 flex-shrink-0"></i>
                         </button>
-                        <button type="button" onclick="exportIndividualNewFile('room_schedules')" class="text-left p-3.5 rounded-2xl border border-slate-200 bg-white hover:border-emerald-400 hover:bg-emerald-50/40 transition flex items-center justify-between gap-3 group">
+                        <button type="button" onclick="exportIndividualNewFile('room_schedules')"
+                            class="text-left p-3.5 rounded-2xl border border-slate-200 bg-white hover:border-emerald-400 hover:bg-emerald-50/40 transition flex items-center justify-between gap-3 group">
                             <div class="min-w-0">
-                                <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-900 truncate">All Room Schedules</div>
+                                <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-900 truncate">All
+                                    Room Schedules</div>
                                 <div class="text-[11px] text-slate-400 mt-0.5">Weekly room occupancy by building</div>
                             </div>
-                            <i data-lucide="download" class="w-4 h-4 text-slate-400 group-hover:text-emerald-700 flex-shrink-0"></i>
+                            <i data-lucide="download"
+                                class="w-4 h-4 text-slate-400 group-hover:text-emerald-700 flex-shrink-0"></i>
                         </button>
-                        <button type="button" onclick="exportIndividualNewFile('program_schedules')" class="sm:col-span-2 text-left p-3.5 rounded-2xl border border-slate-200 bg-white hover:border-emerald-400 hover:bg-emerald-50/40 transition flex items-center justify-between gap-3 group">
+                        <button type="button" onclick="exportIndividualNewFile('program_schedules')"
+                            class="sm:col-span-2 text-left p-3.5 rounded-2xl border border-slate-200 bg-white hover:border-emerald-400 hover:bg-emerald-50/40 transition flex items-center justify-between gap-3 group">
                             <div class="min-w-0">
-                                <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-900 truncate">All Program Schedules</div>
-                                <div class="text-[11px] text-slate-400 mt-0.5">Master weekly schedules grouped per degree program</div>
+                                <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-900 truncate">All
+                                    Program Schedules</div>
+                                <div class="text-[11px] text-slate-400 mt-0.5">Master weekly schedules grouped per
+                                    degree program</div>
                             </div>
-                            <i data-lucide="download" class="w-4 h-4 text-slate-400 group-hover:text-emerald-700 flex-shrink-0"></i>
+                            <i data-lucide="download"
+                                class="w-4 h-4 text-slate-400 group-hover:text-emerald-700 flex-shrink-0"></i>
                         </button>
                     </div>
                 </div>
             </div>
 
-            <div class="px-6 py-4 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-3 flex-shrink-0">
-                <button type="button" onclick="closeExportNewFilesModal()" class="px-4 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-100 transition">Close</button>
+            <div
+                class="px-6 py-4 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-3 flex-shrink-0">
+                <button type="button" onclick="closeExportNewFilesModal()"
+                    class="px-4 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-100 transition">Close</button>
             </div>
         </div>
     </div>
 
     <!-- Scanner Progress Spinner Modal (Overlayed) -->
-    <div id="scan-loading-overlay" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
-        <div class="bg-white rounded-3xl p-8 max-w-sm w-full text-center shadow-2xl transform scale-95 opacity-0 transition-all duration-300" id="scan-loading-panel">
+    <div id="scan-loading-overlay"
+        class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white rounded-3xl p-8 max-w-sm w-full text-center shadow-2xl transform scale-95 opacity-0 transition-all duration-300"
+            id="scan-loading-panel">
             <div class="relative w-16 h-16 mx-auto mb-4 flex items-center justify-center">
                 <div class="absolute inset-0 rounded-full border-4 border-slate-100"></div>
                 <div class="absolute inset-0 rounded-full border-4 border-t-red-600 animate-spin"></div>
@@ -325,20 +405,38 @@
 
     <!-- Standard JS files -->
     <script src="../JS/tempDatabase.js"></script>
-    <script src="../JS/app.common.js?v=20261209-fm-export"></script>
+    <script src="../JS/app.common.js?v=20261212-sec1"></script>
     <script src="../JS/app.modal.js?v=20261202-rt-sync"></script>
     <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-    <script src="../JS/app.excel-export.js?v=20261209-fm-export"></script>
-    
+    <script src="../JS/app.excel-export.js?v=20261212-sec1"></script>
+
     <!-- Local Page Controller Module -->
     <script>
         window._cachedSystemFiles = [];
 
+        function getFileApiHeaders(includeJson = false) {
+            const headers = {};
+            if (includeJson) headers['Content-Type'] = 'application/json';
+            try {
+                const raw = sessionStorage.getItem('loggedInUser');
+                const token = raw ? JSON.parse(raw)?.token : null;
+                if (token) headers['Authorization'] = `Bearer ${token}`;
+            } catch (_) { }
+            return headers;
+        }
+
         document.addEventListener('DOMContentLoaded', () => {
+            if (typeof isAcademicHeadUser === 'function' && !isAcademicHeadUser()) {
+                if (typeof showBanner === 'function') {
+                    showBanner('File Management is restricted to the Academic Head. Redirecting to Dashboard...', 'error', 3500);
+                }
+                setTimeout(() => { window.location.replace('dashboard.html'); }, 1200);
+                return;
+            }
+
             loadFilesList();
             initDropzone();
-            
             // Populate last sync from localStorage if present
             const lastSync = localStorage.getItem('last_database_sync');
             if (lastSync) {
@@ -386,7 +484,10 @@
             if (!tbody) return;
 
             try {
-                const res = await fetch('/api/system-files');
+                const res = await fetch('/api/system-files', {
+                    headers: getFileApiHeaders(false),
+                    cache: 'no-store'
+                });
                 const data = await parseApiJson(res);
                 if (res.ok && data.success) {
                     window._cachedSystemFiles = Array.isArray(data.files) ? data.files : [];
@@ -457,7 +558,9 @@
             if (!filename) return;
             try {
                 showBanner(`Retrieving imported file "${filename}"...`, 'info', 2500);
-                const res = await fetch(`/api/download-system-file/${encodeURIComponent(filename)}`);
+                const res = await fetch(`/api/download-system-file/${encodeURIComponent(filename)}`, {
+                    headers: getFileApiHeaders(false)
+                });
                 if (!res.ok) {
                     const errData = await res.json().catch(() => ({}));
                     throw new Error(errData.error || `HTTP ${res.status}`);
@@ -499,7 +602,9 @@
                 showBanner(`Packaging ${files.length} imported (old) files...`, 'info', 4000);
                 const fetched = [];
                 for (const file of files) {
-                    const res = await fetch(`/api/download-system-file/${encodeURIComponent(file.name)}`);
+                    const res = await fetch(`/api/download-system-file/${encodeURIComponent(file.name)}`, {
+                        headers: getFileApiHeaders(false)
+                    });
                     if (!res.ok) continue;
                     const buffer = await res.arrayBuffer();
                     fetched.push({ name: file.name, buffer });
@@ -683,6 +788,7 @@
             try {
                 const res = await fetch('/api/upload-system-file', {
                     method: 'POST',
+                    headers: getFileApiHeaders(false),
                     body: formData
                 });
                 const data = await parseApiJson(res);
@@ -713,7 +819,7 @@
             try {
                 const res = await fetch('/api/delete-system-file', {
                     method: 'DELETE',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: getFileApiHeaders(true),
                     body: JSON.stringify({ filename })
                 });
                 const data = await parseApiJson(res);
@@ -751,7 +857,7 @@
             try {
                 const res = await fetch('/api/scan-system-files', {
                     method: 'POST',
-                    headers: typeof getAuthHeaders === 'function' ? getAuthHeaders() : { 'Content-Type': 'application/json' }
+                    headers: getFileApiHeaders(true)
                 });
                 const data = await parseApiJson(res);
                 if (res.ok && data.success) {
@@ -788,4 +894,5 @@
         }
     </script>
 </body>
+
 </html>

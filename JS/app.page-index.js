@@ -8,6 +8,24 @@ document.addEventListener('DOMContentLoaded', function () {
         renderLoginLockState();
     }
 
+    // Show clear security notice when redirected from protected pages
+    try {
+        const params = new URLSearchParams(window.location.search);
+        const reason = params.get('reason');
+        const errEl = document.getElementById('login-error');
+        if (reason && errEl) {
+            const messages = {
+                auth_required: 'Authentication required. Please sign in to access confidential faculty and scheduling records.',
+                session_expired: 'Your session has expired. Please sign in again to continue.',
+                idle_timeout: 'You were automatically signed out after 15 minutes of inactivity (RA 10173 security policy).'
+            };
+            if (messages[reason]) {
+                errEl.innerText = messages[reason];
+                errEl.classList.remove('hidden');
+            }
+        }
+    } catch (_) { }
+
     initSlideshow();
 
     // Allow pressing Enter key on either username or password

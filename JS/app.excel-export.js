@@ -2131,6 +2131,9 @@
             link.remove();
             setTimeout(() => URL.revokeObjectURL(downloadUrl), 1500);
 
+            if (typeof logClientAuditEvent === 'function') {
+                logClientAuditEvent('BULK_NEW_FILES_EXPORTED', 'Data Export', zipName, `Exported ${resolvedFiles.length} updated Excel workbooks (${schoolYear}, ${semTag}).`);
+            }
             if (typeof showBanner === 'function') {
                 showBanner(`Exported ${resolvedFiles.length} updated system Excel file(s) into ${zipName}!`, 'success');
             }

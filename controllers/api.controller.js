@@ -1,4 +1,12 @@
 const knex = require('../config/database');
+const {
+    isAcademicHeadRole,
+    validateStrongPassword,
+    generateRecoveryId,
+    applyPrivacyMinimizationToFaculty,
+    ensureMySqlAuditTable,
+    logAuditEvent
+} = require('../utils/security');
 
 const isText = (value, maxLength) => typeof value === 'string'
     && value.trim().length > 0
@@ -212,7 +220,8 @@ exports.getInitialState = async (req, res) => {
             }
         }
 
-        const facultyRegistry = facultyRows.map(row => ({
+        const isHeadCaller = isAcademicHeadRole(req.user);
+        const facultyRegistry = facultyRows.map(row => applyPrivacyMinimizationToFaculty({
             id: row.id,
             name: row.name,
             email: row.email || '',
@@ -251,7 +260,7 @@ exports.getInitialState = async (req, res) => {
             ratePerDay: row.rate_per_day !== undefined && row.rate_per_day !== null ? Number(row.rate_per_day) : 0,
             ratePerMonth: row.rate_per_month !== undefined && row.rate_per_month !== null ? Number(row.rate_per_month) : 0,
             ratePerHour: row.rate_per_hour !== undefined && row.rate_per_hour !== null ? Number(row.rate_per_hour) : 0
-        }));
+        }, isHeadCaller));
 
         const schoolYears = syRows.map(r => r.name);
         const rooms = roomRows.map(r => ({ name: r.name, building: r.building }));
@@ -350,6 +359,13 @@ exports.createRoom = async (req, res) => {
             await db.collection('rooms').doc(roomData.name).set(roomData, { merge: true });
         } catch (fsErr) { }
 
+        await logAuditEvent(req, {
+            action: 'ROOM_SAVED',
+            category: 'Room Management',
+            target: `${roomData.building} - ${roomData.name}`,
+            details: `Added/updated room "${roomData.name}" in building "${roomData.building}".`
+        });
+
         res.json({ success: true });
     } catch (err) {
         console.error(err);
@@ -373,6 +389,13 @@ exports.deleteRoom = async (req, res) => {
             const { db } = require('../config/firestore');
             await db.collection('rooms').doc(name).delete();
         } catch (fsErr) { }
+
+        await logAuditEvent(req, {
+            action: 'ROOM_DELETED',
+            category: 'Room Management',
+            target: name,
+            details: `Deleted room "${name}".`
+        });
 
         res.json({ success: true });
     } catch (err) {
@@ -457,6 +480,12 @@ exports.createSchoolYear = async (req, res) => {
         if (!mysqlSaved && !firestoreSaved) {
             return res.status(500).json({ error: lastErr?.message || 'Failed to save academic year' });
         }
+        await logAuditEvent(req, {
+            action: 'SCHOOL_YEAR_ADDED',
+            category: 'Program Resources',
+            target: trimmedName,
+            details: `Created Academic Year "${trimmedName}".`
+        });
         res.json({ success: true, name: trimmedName });
     } catch (err) {
         console.error('Error creating school year:', err);
@@ -502,6 +531,12 @@ exports.deleteSchoolYear = async (req, res) => {
         if (!mysqlSaved && !firestoreSaved) {
             return res.status(500).json({ error: lastErr?.message || 'Failed to delete academic year' });
         }
+        await logAuditEvent(req, {
+            action: 'SCHOOL_YEAR_DELETED',
+            category: 'Program Resources',
+            target: trimmedName,
+            details: `Deleted Academic Year "${trimmedName}".`
+        });
         res.json({ success: true });
     } catch (err) {
         console.error('Error deleting school year:', err);
@@ -591,6 +626,12 @@ exports.createFaculty = async (req, res) => {
         try {
             const { db } = require('../config/firestore');
             await db.collection('faculty').doc(String(mapped.id)).set(mapped, { merge: true });
+            await logAuditEvent(req, {
+                action: 'FACULTY_SAVED',
+                category: 'Faculty Management',
+                target: mapped.name,
+                details: `Saved faculty profile "${mapped.name}" (${mapped.program || 'No program'}, ${mapped.classification || mapped.employment_type || 'N/A'}).`
+            });
             return res.json({ success: true });
         } catch (fsErr) {
             console.warn('Firestore save faculty warning:', fsErr.message);
@@ -621,6 +662,13 @@ exports.deleteFaculty = async (req, res) => {
         } catch (fsErr) {
             console.warn('Firestore delete faculty warning:', fsErr.message);
         }
+
+        await logAuditEvent(req, {
+            action: 'FACULTY_DELETED',
+            category: 'Faculty Management',
+            target: id,
+            details: `Permanently deleted faculty record ID "${id}".`
+        });
 
         res.json({ success: true });
     } catch (err) {
@@ -663,6 +711,13 @@ exports.updateFacultyStatus = async (req, res) => {
         } catch (fsErr) {
             console.warn('Firestore update faculty status warning:', fsErr.message);
         }
+
+        await logAuditEvent(req, {
+            action: 'FACULTY_STATUS_UPDATED',
+            category: 'Faculty Management',
+            target: id,
+            details: `Changed faculty status to ${nextActive ? 'Active' : 'Inactive'}${deletedLoads ? ` (${deletedLoads} loads removed)` : ''}.`
+        });
 
         res.json({ success: true, id, active: nextActive, deletedLoads });
     } catch (err) {
@@ -830,6 +885,20 @@ exports.updateRequestHistoryStatus = async (req, res) => {
         if (!id) return res.status(400).json({ error: 'Request ID is required' });
 
         const nextStatus = ['Pending', 'Approved', 'Rejected', 'Cancelled'].includes(status) ? status : null;
+        const isHead = isAcademicHeadRole(req.user);
+
+        // Enforce RBAC: only Academic Head can approve or reject change requests
+        if ((nextStatus === 'Approved' || nextStatus === 'Rejected') && !isHead) {
+            await logAuditEvent(req, {
+                action: 'ACCESS_DENIED_RBAC',
+                category: 'Security',
+                target: `request_history/${id}`,
+                details: `Non-Head user attempted to mark change request as ${nextStatus}.`,
+                status: 'denied'
+            });
+            return res.status(403).json({ error: 'Only an Academic Head can approve or reject change requests.' });
+        }
+
         const updates = {};
         if (nextStatus) updates.status = nextStatus;
         if (remarks !== undefined) updates.remarks = String(remarks).slice(0, 2000);
@@ -854,6 +923,14 @@ exports.updateRequestHistoryStatus = async (req, res) => {
         } catch (fsErr) {
             console.warn('Firestore updateRequestHistoryStatus warning:', fsErr.message);
         }
+
+        await logAuditEvent(req, {
+            action: `CHANGE_REQUEST_${String(nextStatus || 'UPDATED').toUpperCase()}`,
+            category: 'Approvals',
+            target: String(id),
+            details: `Change request status set to "${nextStatus || 'updated'}".`
+        });
+
         res.json({ success: true, id, status: nextStatus || 'updated', updatedAt: nowIso });
     } catch (err) {
         console.error('Error updating request history status:', err);
@@ -937,6 +1014,12 @@ exports.createLoad = async (req, res) => {
                 }
 
                 await knex('loads').insert(mapped).onConflict('id').merge();
+                await logAuditEvent(req, {
+                    action: 'LOAD_SAVED',
+                    category: 'Scheduling',
+                    target: `${mapped.prof} — ${mapped.sub} (${mapped.sec})`,
+                    details: `Scheduled ${mapped.day} ${mapped.time} in ${mapped.building} ${mapped.room} (${mapped.units}h ${mapped.component_type}, ${mapped.sy} Sem ${mapped.semester}).`
+                });
                 return res.json({ success: true });
             } catch (dbErr) {
                 knex.setMySqlUnavailable();
@@ -948,6 +1031,12 @@ exports.createLoad = async (req, res) => {
         try {
             const { db } = require('../config/firestore');
             await db.collection('loads').doc(String(mapped.id)).set(mapped, { merge: true });
+            await logAuditEvent(req, {
+                action: 'LOAD_SAVED',
+                category: 'Scheduling',
+                target: `${mapped.prof} — ${mapped.sub} (${mapped.sec})`,
+                details: `Scheduled ${mapped.day} ${mapped.time} in ${mapped.building} ${mapped.room} (${mapped.units}h ${mapped.component_type}, ${mapped.sy} Sem ${mapped.semester}).`
+            });
             return res.json({ success: true, firestore: true });
         } catch (fsErr) {
             console.warn('Firestore fallback warning:', fsErr.message);
@@ -979,6 +1068,13 @@ exports.deleteLoad = async (req, res) => {
         } catch (fsErr) {
             console.warn('Firestore delete load warning:', fsErr.message);
         }
+
+        await logAuditEvent(req, {
+            action: 'LOAD_DELETED',
+            category: 'Scheduling',
+            target: `Load #${id}`,
+            details: `Removed scheduled class load ID ${id}.`
+        });
 
         res.json({ success: true });
     } catch (err) {
@@ -1028,6 +1124,12 @@ exports.createProgram = async (req, res) => {
         if (!mysqlSaved && !firestoreSaved) {
             return res.status(500).json({ error: lastErr?.message || 'Unable to save program to database' });
         }
+        await logAuditEvent(req, {
+            action: 'PROGRAM_ADDED',
+            category: 'Program Resources',
+            target: trimmedName,
+            details: `Added degree program "${trimmedName}".`
+        });
         res.json({ success: true, name: trimmedName });
     } catch (err) {
         console.error(err);
@@ -1110,6 +1212,12 @@ exports.renameProgram = async (req, res) => {
         if (!mysqlSaved && !firestoreSaved) {
             return res.status(500).json({ error: lastErr?.message || 'Unable to rename program in database' });
         }
+        await logAuditEvent(req, {
+            action: 'PROGRAM_RENAMED',
+            category: 'Program Resources',
+            target: trimmedNew,
+            details: `Renamed program "${trimmedOld}" to "${trimmedNew}".`
+        });
         res.json({ success: true, name: trimmedNew });
     } catch (err) {
         console.error(err);
@@ -1164,6 +1272,12 @@ exports.createSection = async (req, res) => {
         if (!mysqlSaved && !firestoreSaved) {
             return res.status(500).json({ error: lastErr?.message || 'Unable to save section to database' });
         }
+        await logAuditEvent(req, {
+            action: 'SECTION_ADDED',
+            category: 'Program Resources',
+            target: `${trimmedProgram} — ${trimmedSection}`,
+            details: `Added section "${trimmedSection}" to "${trimmedProgram}".`
+        });
         res.json({ success: true });
     } catch (err) {
         console.error(err);
@@ -1243,6 +1357,12 @@ exports.createSubject = async (req, res) => {
         if (!mysqlSaved && !firestoreSaved) {
             return res.status(500).json({ error: lastErr?.message || 'Unable to save subject to database' });
         }
+        await logAuditEvent(req, {
+            action: 'SUBJECT_ADDED',
+            category: 'Program Resources',
+            target: `${trimmedProgram} — ${trimmedSubject}`,
+            details: `Added subject "${trimmedSubject}" (${trimmedYear}, ${resolvedSemester}, Lec:${lec}/Lab:${lab}).`
+        });
         res.json({ success: true, subject: subjectObj });
     } catch (err) {
         console.error(err);
@@ -1296,6 +1416,12 @@ exports.deleteSection = async (req, res) => {
         if (!mysqlSaved && !firestoreSaved) {
             return res.status(500).json({ error: lastErr?.message || 'Unable to delete section from database' });
         }
+        await logAuditEvent(req, {
+            action: 'SECTION_DELETED',
+            category: 'Program Resources',
+            target: `${trimmedProgram} — ${trimmedSection}`,
+            details: `Deleted section "${trimmedSection}" from "${trimmedProgram}".`
+        });
         res.json({ success: true });
     } catch (err) {
         console.error(err);
@@ -1407,6 +1533,12 @@ exports.updateSubject = async (req, res) => {
         if (!mysqlSaved && !firestoreSaved) {
             return res.status(500).json({ error: lastErr?.message || 'Unable to update subject in database' });
         }
+        await logAuditEvent(req, {
+            action: 'SUBJECT_UPDATED',
+            category: 'Program Resources',
+            target: `${trimmedProgram} — ${trimmedSubject}`,
+            details: `Updated subject "${trimmedOldSubject}" → "${trimmedSubject}" (Lec:${lec}/Lab:${lab}, ${trimmedYear} ${resolvedSemester}).`
+        });
         res.json({ success: true, subject: updatedSubjectObj });
     } catch (err) {
         console.error(err);
@@ -1483,6 +1615,12 @@ exports.deleteSubject = async (req, res) => {
         if (!mysqlSaved && !firestoreSaved) {
             return res.status(500).json({ error: lastErr?.message || 'Unable to delete subject from database' });
         }
+        await logAuditEvent(req, {
+            action: 'SUBJECT_DELETED',
+            category: 'Program Resources',
+            target: `${trimmedProgram} — ${trimmedSubject}`,
+            details: `Deleted subject "${trimmedSubject}" (${trimmedYear}, ${resolvedSemester}).`
+        });
         res.json({ success: true });
     } catch (err) {
         console.error(err);
@@ -1787,6 +1925,13 @@ exports.createEmail = async (req, res) => {
             await db.collection('emails').doc(String(savedId)).set(insertData, { merge: true });
         } catch (fsErr) { }
 
+        await logAuditEvent(req, {
+            action: 'EMAIL_DISPATCHED',
+            category: 'Communications',
+            target: targetEmail,
+            details: `Dispatched email "${insertData.subject}" to ${insertData.recipient_name || targetEmail} (status: ${insertData.status}).`
+        });
+
         res.json({
             success: true,
             id: savedId,
@@ -1844,6 +1989,12 @@ exports.deleteEmail = async (req, res) => {
             const { db } = require('../config/firestore');
             await db.collection('emails').doc(String(id)).delete();
         } catch (fsErr) { }
+        await logAuditEvent(req, {
+            action: 'EMAIL_LOG_DELETED',
+            category: 'Communications',
+            target: `Email #${id}`,
+            details: `Removed email dispatch log ID ${id}.`
+        });
         res.json({ success: true });
     } catch (err) {
         console.error(err);
@@ -1890,14 +2041,19 @@ exports.createUser = async (req, res) => {
         if (!username || !password || !role) {
             return res.status(400).json({ error: 'Username, password, and role are required' });
         }
+        const pwCheck = validateStrongPassword(password);
+        if (!pwCheck.valid) {
+            return res.status(400).json({ error: pwCheck.message });
+        }
         const bcrypt = require('bcryptjs');
         const password_hash = bcrypt.hashSync(password, 10);
+        const assignedRecoveryId = (id_number && String(id_number).trim()) ? String(id_number).trim() : generateRecoveryId();
         const userData = {
             username: username.trim(),
             password_hash,
             role: role.trim(),
             display_name: display_name ? display_name.trim() : 'Academic Aide',
-            id_number: id_number ? id_number.trim() : 'TEMP-001'
+            id_number: assignedRecoveryId
         };
 
         if (knex.isMySqlAvailable() !== false) {
@@ -1913,7 +2069,13 @@ exports.createUser = async (req, res) => {
             const { db } = require('../config/firestore');
             await db.collection('users').doc(username.trim()).set(userData, { merge: true });
         } catch (fsErr) { }
-        res.json({ success: true });
+        await logAuditEvent(req, {
+            action: 'USER_CREATED',
+            category: 'User Management',
+            target: userData.username,
+            details: `Created user "${userData.username}" (${userData.role}, Recovery ID: ${assignedRecoveryId}).`
+        });
+        res.json({ success: true, id_number: assignedRecoveryId });
     } catch (err) {
         console.error(err);
         res.status(500).json({ error: err.message });
@@ -1930,6 +2092,10 @@ exports.updateUser = async (req, res) => {
         if (display_name) updateData.display_name = display_name.trim();
         if (id_number) updateData.id_number = id_number.trim();
         if (password && password.trim() !== '') {
+            const pwCheck = validateStrongPassword(password);
+            if (!pwCheck.valid) {
+                return res.status(400).json({ error: pwCheck.message });
+            }
             const bcrypt = require('bcryptjs');
             updateData.password_hash = bcrypt.hashSync(password, 10);
         }
@@ -1945,6 +2111,12 @@ exports.updateUser = async (req, res) => {
             const { db } = require('../config/firestore');
             await db.collection('users').doc(username).set(updateData, { merge: true });
         } catch (fsErr) { }
+        await logAuditEvent(req, {
+            action: 'USER_UPDATED',
+            category: 'User Management',
+            target: username,
+            details: `Updated account "${username}" (fields: ${Object.keys(updateData).map(k => k === 'password_hash' ? 'password' : k).join(', ')}).`
+        });
         res.json({ success: true });
     } catch (err) {
         console.error(err);
@@ -1967,6 +2139,12 @@ exports.deleteUser = async (req, res) => {
             const { db } = require('../config/firestore');
             await db.collection('users').doc(username).delete();
         } catch (fsErr) { }
+        await logAuditEvent(req, {
+            action: 'USER_DELETED',
+            category: 'User Management',
+            target: username,
+            details: `Deleted system user account "${username}".`
+        });
         res.json({ success: true });
     } catch (err) {
         console.error(err);
@@ -2031,6 +2209,12 @@ exports.updateSettings = async (req, res) => {
             const { db } = require('../config/firestore');
             await db.collection('settings').doc('general').set(settings, { merge: true });
         } catch (fsErr) { }
+        await logAuditEvent(req, {
+            action: 'SETTINGS_UPDATED',
+            category: 'System Settings',
+            target: Object.keys(settings).join(', ') || 'general',
+            details: `Updated system settings: ${JSON.stringify(settings).slice(0, 400)}`
+        });
         res.json({ success: true });
     } catch (err) {
         console.error(err);
@@ -2070,6 +2254,10 @@ exports.updateMyCredentials = async (req, res) => {
 
         const updateData = { username: new_username.trim() };
         if (new_password && new_password.trim() !== '') {
+            const pwCheck = validateStrongPassword(new_password);
+            if (!pwCheck.valid) {
+                return res.status(400).json({ error: pwCheck.message });
+            }
             updateData.password_hash = bcrypt.hashSync(new_password, 10);
         }
 
@@ -2093,6 +2281,12 @@ exports.updateMyCredentials = async (req, res) => {
                 await db.collection('users').doc(currentUser.username).set(updateData, { merge: true });
             }
         } catch (fsErr) { }
+        await logAuditEvent(req, {
+            action: 'CREDENTIALS_CHANGED',
+            category: 'User Management',
+            target: new_username.trim(),
+            details: `Updated own account credentials${new_password ? ' (including password)' : ''}.`
+        });
         res.json({ success: true, username: new_username.trim() });
     } catch (err) {
         console.error(err);
@@ -2273,6 +2467,13 @@ exports.approveForgotPasswordRequest = async (req, res) => {
             console.warn('Firestore approveForgotPasswordRequest warning:', fsErr.message);
         }
 
+        await logAuditEvent(req, {
+            action: 'PASSWORD_RESET_APPROVED',
+            category: 'Account Recovery',
+            target: targetUsername,
+            details: `Academic Head approved forgot-password request ${id} for "${targetUsername}".`
+        });
+
         res.json({ success: true, message: `Password reset approved for ${targetUsername}.` });
     } catch (err) {
         console.error('Approve forgot password request error:', err);
@@ -2315,6 +2516,13 @@ exports.rejectForgotPasswordRequest = async (req, res) => {
         } catch (fsErr) {
             console.warn('Firestore rejectForgotPasswordRequest warning:', fsErr.message);
         }
+
+        await logAuditEvent(req, {
+            action: 'PASSWORD_RESET_REJECTED',
+            category: 'Account Recovery',
+            target: String(id),
+            details: `Academic Head rejected forgot-password request ${id}.`
+        });
 
         res.json({ success: true, message: 'Password reset request rejected.' });
     } catch (err) {
@@ -2361,8 +2569,9 @@ exports.adminResetUserPassword = async (req, res) => {
         const updateData = {};
         let didResetPassword = false;
         if (newPassword && String(newPassword).trim() !== '') {
-            if (String(newPassword).length < 8) {
-                return res.status(400).json({ error: 'New password must be at least 8 characters long.' });
+            const pwCheck = validateStrongPassword(String(newPassword));
+            if (!pwCheck.valid) {
+                return res.status(400).json({ error: pwCheck.message });
             }
             const bcrypt = require('bcryptjs');
             updateData.password_hash = bcrypt.hashSync(String(newPassword), 10);
@@ -2424,6 +2633,15 @@ exports.adminResetUserPassword = async (req, res) => {
             console.warn('Firestore adminResetUserPassword warning:', fsErr.message);
         }
 
+        await logAuditEvent(req, {
+            action: didResetPassword ? 'ADMIN_PASSWORD_RESET' : 'RECOVERY_ID_UPDATED',
+            category: 'Account Recovery',
+            target: cleanUsername,
+            details: didResetPassword
+                ? `Academic Head reset password and/or recovery details for "${cleanUsername}".`
+                : `Academic Head updated recovery ID/profile details for "${cleanUsername}".`
+        });
+
         res.json({
             success: true,
             message: didResetPassword
@@ -2432,6 +2650,80 @@ exports.adminResetUserPassword = async (req, res) => {
         });
     } catch (err) {
         console.error('Admin reset password error:', err);
+        res.status(500).json({ error: err.message });
+    }
+};
+
+// 11. Administrative Audit Trail API
+exports.getAuditLogs = async (req, res) => {
+    try {
+        const limit = Math.min(500, Math.max(20, Number(req.query?.limit) || 200));
+        const categoryFilter = String(req.query?.category || '').trim().toLowerCase();
+        const searchFilter = String(req.query?.search || '').trim().toLowerCase();
+
+        let logs = [];
+        try {
+            const { db } = require('../config/firestore');
+            const snap = await db.collection('audit_logs').get();
+            logs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        } catch (fsErr) {
+            console.warn('Firestore getAuditLogs warning:', fsErr.message);
+        }
+
+        if (logs.length === 0 && knex.isMySqlAvailable() !== false) {
+            try {
+                await ensureMySqlAuditTable();
+                logs = await knex('audit_logs').select('*').orderBy('timestamp', 'desc').limit(limit);
+            } catch (dbErr) {
+                knex.setMySqlUnavailable();
+            }
+        }
+
+        // Sort newest first
+        logs.sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+
+        if (categoryFilter && categoryFilter !== 'all') {
+            logs = logs.filter(l => String(l.category || '').toLowerCase() === categoryFilter);
+        }
+        if (searchFilter) {
+            logs = logs.filter(l =>
+                String(l.actor_username || '').toLowerCase().includes(searchFilter)
+                || String(l.actor_name || '').toLowerCase().includes(searchFilter)
+                || String(l.action || '').toLowerCase().includes(searchFilter)
+                || String(l.target || '').toLowerCase().includes(searchFilter)
+                || String(l.details || '').toLowerCase().includes(searchFilter)
+                || String(l.category || '').toLowerCase().includes(searchFilter)
+            );
+        }
+
+        res.json({
+            success: true,
+            total: logs.length,
+            logs: logs.slice(0, limit)
+        });
+    } catch (err) {
+        console.error('Error loading audit logs:', err);
+        res.status(500).json({ error: err.message });
+    }
+};
+
+exports.createClientAuditLog = async (req, res) => {
+    try {
+        const { action, category, target, details } = req.body || {};
+        if (!action || typeof action !== 'string') {
+            return res.status(400).json({ error: 'Audit action is required' });
+        }
+        const allowedClientCategories = new Set(['Data Export', 'Privacy', 'Scheduling', 'Faculty Management', 'File Management', 'General']);
+        const safeCategory = allowedClientCategories.has(String(category || '')) ? String(category) : 'Data Export';
+        const entry = await logAuditEvent(req, {
+            action: String(action).toUpperCase().replace(/[^A-Z0-9_\-]/g, '_').slice(0, 64),
+            category: safeCategory,
+            target: String(target || '').slice(0, 255),
+            details: String(details || '').slice(0, 1000),
+            status: 'success'
+        });
+        res.json({ success: true, id: entry?.id || null });
+    } catch (err) {
         res.status(500).json({ error: err.message });
     }
 };

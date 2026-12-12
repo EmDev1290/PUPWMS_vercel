@@ -1,13 +1,11 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    
-    // Server-side Cloud Functions / Admin SDK bypass these rules automatically.
-    // Client-side access rules:
-    
-    // Allow read/write during development or when authenticated
+    // All database reads and writes go through the authenticated Express backend
+    // using the Firebase Admin SDK (which bypasses client rules).
+    // Direct client-side Firestore SDK access is strictly denied for RA 10173 compliance.
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
     }
   }
 }
