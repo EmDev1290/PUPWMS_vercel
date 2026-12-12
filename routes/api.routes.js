@@ -62,4 +62,9 @@ router.post('/forgot-password-reset-user', verifyToken, requireAcademicHead, api
 router.get('/audit-logs', verifyToken, requireAcademicHead, apiController.getAuditLogs);
 router.post('/audit-logs/client', verifyToken, apiController.createClientAuditLog);
 
+// Phase 5: Database Backup, Restoration Testing & Recovery API (Academic Head Only)
+router.get('/database/backup', verifyToken, requireAcademicHead, apiController.exportDatabaseBackup);
+router.post('/database/verify-backup', verifyToken, requireAcademicHead, apiController.verifyDatabaseBackup);
+router.post('/database/restore', verifyToken, requireAcademicHead, apiController.restoreDatabaseBackup);
+
 module.exports = router;

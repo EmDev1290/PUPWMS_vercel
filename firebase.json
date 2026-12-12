@@ -11,7 +11,9 @@
       "**/node_modules/**",
       "serviceAccountKey.json",
       "*firebase-adminsdk*.json",
-      ".env*"
+      ".env*",
+      "backups/**",
+      "*.backup.json"
     ],
     "headers": [
       {

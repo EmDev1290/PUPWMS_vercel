@@ -101,7 +101,14 @@ function createIpRateLimiter(windowMs, maxRequests, label) {
 }
 
 app.use('/api', createIpRateLimiter(60 * 1000, 180, 'general_api'));
-app.use(express.json({ limit: '2mb' }));
+const standardJsonParser = express.json({ limit: '2mb' });
+const backupJsonParser = express.json({ limit: '12mb' });
+app.use((req, res, next) => {
+    if (req.path === '/api/database/verify-backup' || req.path === '/api/database/restore') {
+        return backupJsonParser(req, res, next);
+    }
+    return standardJsonParser(req, res, next);
+});
 app.use(express.urlencoded({ limit: '2mb', extended: true }));
 
 // Serve static files

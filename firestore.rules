@@ -1,16 +1,70 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Defense-in-Depth Architecture (Phase 2 & RA 10173):
+    // =========================================================================
+    // PUP PQ-SCHEDULER — CLOUD FIRESTORE SECURITY RULES
+    // Phase 2 & Phase 5: Least Privilege & Zero-Trust Client Access (RA 10173)
+    // =========================================================================
     // All authorized reads and writes execute exclusively through the
-    // Render-hosted Express API using Firebase Admin SDK after passing
-    // JWT verification, RBAC (Academic Head vs. Academic Aide), input
-    // validation, rate limiting, and audit logging.
+    // Render-hosted Express API using a dedicated least-privilege Firebase
+    // Admin SDK service account (Cloud Datastore User role only) after passing:
+    //   1. JWT Authentication (verifyToken)
+    //   2. Backend Role-Based Access Control (Academic Head vs. Academic Aide)
+    //   3. Input Validation, Schedule Conflict & Lec/Lab Consistency Checks
+    //   4. Per-IP Rate Limiting & Prototype-Pollution Sanitization
+    //   5. Immutable Administrative Audit Logging
     //
-    // Direct client-side Firestore SDK access is unconditionally denied
-    // across every collection (users, faculty, loads, programs, rooms,
-    // school_years, settings, request_history, emails,
-    // password_reset_requests, audit_logs).
+    // Direct client-side Firestore SDK access is unconditionally denied across
+    // every academic, operational, credential, and audit collection.
+    // =========================================================================
+
+    // Core Academic & Scheduling Records
+    match /faculty/{facultyId} {
+      allow read, write: if false;
+    }
+    match /rooms/{roomId} {
+      allow read, write: if false;
+    }
+    match /programs/{programId} {
+      // Holds program definitions, sections, and curriculum subjects (Lec/Lab)
+      allow read, write: if false;
+    }
+    match /loads/{loadId} {
+      // Holds faculty teaching workloads, room schedules, and section timetables
+      allow read, write: if false;
+    }
+    match /school_years/{schoolYearId} {
+      allow read, write: if false;
+    }
+
+    // Accounts, Credentials & Recovery Requests (Confidential / RA 10173)
+    match /users/{userId} {
+      allow read, write: if false;
+    }
+    match /password_reset_requests/{requestId} {
+      allow read, write: if false;
+    }
+
+    // Governance, Approvals, Settings, Communications & Audit Trail
+    match /settings/{settingId} {
+      allow read, write: if false;
+    }
+    match /request_history/{requestId} {
+      allow read, write: if false;
+    }
+    match /emails/{emailId} {
+      allow read, write: if false;
+    }
+    match /audit_logs/{logId} {
+      allow read, write: if false;
+    }
+
+    // Isolated Restoration Verification Namespace
+    match /_restore_verification/{docId} {
+      allow read, write: if false;
+    }
+
+    // Default Catch-All Deny (Principle of Least Privilege)
     match /{document=**} {
       allow read, write: if false;
     }

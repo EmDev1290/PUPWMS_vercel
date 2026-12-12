@@ -7820,6 +7820,9 @@ function openAccountSettingsMenuModal() {
             <button onclick="closeModal(); setTimeout(openAuditTrailModal, 150)" class="w-full text-left px-4 py-3 rounded-xl bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-sm font-medium text-slate-700 flex items-center gap-3 transition-all">
                 <i data-lucide="clipboard-list" class="w-4 h-4 text-slate-400"></i> Administrative Audit Trail
             </button>
+            <button onclick="closeModal(); setTimeout(openDatabaseBackupModal, 150)" class="w-full text-left px-4 py-3 rounded-xl bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-sm font-medium text-slate-700 flex items-center gap-3 transition-all">
+                <i data-lucide="database-backup" class="w-4 h-4 text-slate-400"></i> Database Backup &amp; Recovery
+            </button>
             <label class="w-full px-4 py-3 rounded-xl bg-amber-50/70 border border-amber-200 flex items-center justify-between gap-3 cursor-pointer">
                 <div class="flex items-start gap-3">
                     <i data-lucide="lock" class="w-4 h-4 text-amber-700 mt-0.5 flex-shrink-0"></i>
@@ -9804,11 +9807,6 @@ function openEmailAllFacultyWorkloadsModal() {
                 <div style="background-color: #7f0000; color: #ffffff; padding: 18px 24px;">
                     <h2 style="margin: 0; font-size: 18px; font-weight: bold; letter-spacing: 0.5px;">Polytechnic University of the Philippines</h2>
                     <p style="margin: 4px 0 0 0; font-size: 13px; opacity: 0.9;">Parañaque City Campus &bull; Official Teaching Workload Assignment</p>
-                </div>
-                <div style="padding: 24px;">
-                    <p style="margin-top: 0;">Dear <strong>${escapeHtml(fItem.name)}</strong>,</p>
-                    <p>Below is your official teaching workload assignment for <strong>AY ${escapeHtml(sy)}, ${escapeHtml(semesterLabel)}</strong>:</p>
-                    
                     <table style="width: 100%; border-collapse: collapse; margin: 18px 0; font-size: 12px;">
                         <thead>
                             <tr style="background-color: #f1f5f9; text-align: left; color: #475569;">
@@ -11052,6 +11050,7 @@ function openAuditTrailModal() {
         { key: 'Account Recovery', label: 'Recovery' },
         { key: 'Approvals', label: 'Approvals' },
         { key: 'Data Export', label: 'Exports' },
+        { key: 'Database Security', label: 'DB Backups' },
         { key: 'Security', label: 'Security' }
     ];
 
@@ -11173,6 +11172,280 @@ function openDataPrivacyNoticeModal() {
     });
 }
 window.openDataPrivacyNoticeModal = openDataPrivacyNoticeModal;
+
+// ============================================================
+// PHASE 5: DATABASE BACKUP, RESTORATION DRILL & RECOVERY MODAL
+// ============================================================
+window._loadedBackupSnapshot = null;
+
+function openDatabaseBackupModal() {
+    if (!isAcademicHeadUser()) {
+        showBanner('Only the Academic Head can manage database backups and restoration.', 'error');
+        return;
+    }
+    window._loadedBackupSnapshot = null;
+
+    openModal({
+        title: 'Database Backup & Recovery (Firestore)',
+        body: `
+            <div class="space-y-4 text-xs text-slate-700">
+                <div class="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-2xl p-3">
+                    <button type="button" onclick="closeModal(); setTimeout(openAccountSettingsMenuModal, 150)" class="flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900 bg-white border border-slate-200 px-3 py-1.5 rounded-xl shadow-xs transition">
+                        <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i> Return to Settings
+                    </button>
+                    <span class="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
+                        <i data-lucide="shield-check" class="w-3.5 h-3.5"></i> SHA-256 Verified
+                    </span>
+                </div>
+
+                <!-- 1. Export Live Backup -->
+                <div class="rounded-2xl border border-slate-200 bg-white p-4 space-y-2.5">
+                    <div class="flex items-start justify-between gap-3">
+                        <div>
+                            <h4 class="text-sm font-bold text-slate-900">1. Download Cloud Firestore Backup</h4>
+                            <p class="text-[11px] text-slate-500 mt-0.5">Exports faculty, rooms, programs, subjects, sections, workloads, settings, approvals, and audit records into a SHA-256 checksummed JSON snapshot (excludes user password hashes for least-privilege security).</p>
+                        </div>
+                    </div>
+                    <button id="btn-download-db-backup" type="button" onclick="downloadVerifiedDatabaseBackup()" class="w-full py-2.5 px-4 rounded-xl bg-[#7f0000] hover:bg-[#660000] text-white text-xs font-bold flex items-center justify-center gap-2 transition">
+                        <i data-lucide="download" class="w-4 h-4"></i> Download Verified Database Snapshot (.JSON)
+                    </button>
+                </div>
+
+                <!-- 2. Test Restoration (Non-Destructive Drill) -->
+                <div class="rounded-2xl border border-blue-200 bg-blue-50/40 p-4 space-y-3">
+                    <div>
+                        <h4 class="text-sm font-bold text-slate-900">2. Verify Backup &amp; Run Restoration Drill</h4>
+                        <p class="text-[11px] text-slate-600 mt-0.5">Load a saved backup file to validate its SHA-256 checksum, compare document counts against live Firestore, and execute a <strong>safe non-destructive round-trip restore test</strong> in an isolated verification namespace.</p>
+                    </div>
+                    <input id="db-backup-file-input" type="file" accept=".json,application/json" onchange="handleBackupFileSelectForDrill(this)" class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-blue-700 file:text-white hover:file:bg-blue-800 cursor-pointer" />
+                    <div id="db-backup-selected-info" class="hidden text-[11px] font-semibold text-blue-900 bg-white border border-blue-200 rounded-xl p-2.5"></div>
+                    <button id="btn-run-restore-drill" type="button" onclick="runDatabaseRestoreDrill()" disabled class="w-full py-2.5 px-4 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold flex items-center justify-center gap-2 transition">
+                        <i data-lucide="check-circle-2" class="w-4 h-4"></i> Test Backup Restoration (Safe Drill)
+                    </button>
+                    <div id="db-restore-drill-report" class="hidden rounded-xl border p-3 text-[11px] space-y-2"></div>
+                </div>
+
+                <!-- 3. Emergency Disaster Recovery -->
+                <div class="rounded-2xl border border-red-200 bg-red-50/50 p-4 space-y-2.5">
+                    <div>
+                        <h4 class="text-sm font-bold text-red-950">3. Emergency Academic Data Recovery</h4>
+                        <p class="text-[11px] text-red-900/80 mt-0.5">Restores core academic collections (faculty, rooms, programs, workloads, school years, settings, request history) from the verified backup loaded above. User accounts and immutable audit logs are preserved.</p>
+                    </div>
+                    <div class="flex flex-col sm:flex-row gap-2">
+                        <input id="db-restore-confirm-input" type="text" placeholder='Type RESTORE to confirm' class="flex-1 rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-red-400" />
+                        <button id="btn-execute-db-restore" type="button" onclick="executeConfirmedDatabaseRestore()" disabled class="px-4 py-2 rounded-xl bg-red-700 hover:bg-red-800 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold transition whitespace-nowrap">
+                            Restore Database
+                        </button>
+                    </div>
+                </div>
+            </div>
+        `,
+        submitLabel: null,
+        cancelLabel: 'Close'
+    });
+}
+window.openDatabaseBackupModal = openDatabaseBackupModal;
+
+async function downloadVerifiedDatabaseBackup() {
+    const btn = document.getElementById('btn-download-db-backup');
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Generating SHA-256 verified backup...';
+    }
+    try {
+        const headers = {};
+        try {
+            const raw = sessionStorage.getItem('loggedInUser');
+            const token = raw ? JSON.parse(raw)?.token : null;
+            if (token) headers['Authorization'] = `Bearer ${token}`;
+        } catch (_) { }
+
+        const res = await fetch(`${API_BASE}/api/database/backup`, { headers, cache: 'no-store' });
+        if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(errData.error || `HTTP ${res.status}`);
+        }
+        const disp = res.headers.get('Content-Disposition') || '';
+        const match = disp.match(/filename="?([^"]+)"?/i);
+        const filename = match ? match[1] : `pup-pq-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        showBanner(`Database backup "${filename}" downloaded and logged in Audit Trail.`, 'success');
+    } catch (err) {
+        console.error('Database backup download failed:', err);
+        showBanner(err?.message || 'Failed to download database backup.', 'error');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = '<i data-lucide="download" class="w-4 h-4"></i> Download Verified Database Snapshot (.JSON)';
+            if (window.lucide) window.lucide.createIcons();
+        }
+    }
+}
+window.downloadVerifiedDatabaseBackup = downloadVerifiedDatabaseBackup;
+
+function handleBackupFileSelectForDrill(inputEl) {
+    const file = inputEl?.files?.[0];
+    const infoEl = document.getElementById('db-backup-selected-info');
+    const drillBtn = document.getElementById('btn-run-restore-drill');
+    const restoreBtn = document.getElementById('btn-execute-db-restore');
+    const reportEl = document.getElementById('db-restore-drill-report');
+    window._loadedBackupSnapshot = null;
+    if (reportEl) reportEl.classList.add('hidden');
+    if (restoreBtn) restoreBtn.disabled = true;
+
+    if (!file) {
+        if (infoEl) infoEl.classList.add('hidden');
+        if (drillBtn) drillBtn.disabled = true;
+        return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+        try {
+            const parsed = JSON.parse(String(reader.result || ''));
+            if (parsed.format !== 'pup-pq-firestore-backup' || !parsed.collections) {
+                throw new Error('Selected file is not a valid PUP PQ-Scheduler Firestore backup.');
+            }
+            window._loadedBackupSnapshot = parsed;
+            if (infoEl) {
+                infoEl.textContent = `Loaded "${file.name}" — Created: ${parsed.createdAt || 'Unknown'} · Docs: ${parsed.totalDocuments ?? 'N/A'} · SHA-256: ${String(parsed.checksumSha256 || '').slice(0, 16)}...`;
+                infoEl.classList.remove('hidden');
+            }
+            if (drillBtn) drillBtn.disabled = false;
+        } catch (err) {
+            window._loadedBackupSnapshot = null;
+            if (infoEl) {
+                infoEl.textContent = `Invalid backup file: ${err.message}`;
+                infoEl.classList.remove('hidden');
+            }
+            if (drillBtn) drillBtn.disabled = true;
+        }
+    };
+    reader.readAsText(file);
+}
+window.handleBackupFileSelectForDrill = handleBackupFileSelectForDrill;
+
+async function runDatabaseRestoreDrill() {
+    if (!window._loadedBackupSnapshot) {
+        showBanner('Please select a backup JSON file first.', 'error');
+        return;
+    }
+    const drillBtn = document.getElementById('btn-run-restore-drill');
+    const restoreBtn = document.getElementById('btn-execute-db-restore');
+    const reportEl = document.getElementById('db-restore-drill-report');
+    if (drillBtn) {
+        drillBtn.disabled = true;
+        drillBtn.textContent = 'Running SHA-256 & Firestore round-trip drill...';
+    }
+    try {
+        const result = await apiFetch('/api/database/verify-backup', {
+            method: 'POST',
+            body: JSON.stringify({ snapshot: window._loadedBackupSnapshot })
+        });
+        if (!result || !result.success) {
+            throw new Error(result?.error || 'Backup verification failed.');
+        }
+
+        const rowsHtml = Object.entries(result.comparison || {}).map(([col, pair]) => `
+            <tr class="border-t border-emerald-200/70">
+                <td class="py-1 pr-2 font-semibold text-slate-800">${escapeHtml(col)}</td>
+                <td class="py-1 px-2 text-right font-mono">${Number(pair.backup || 0)}</td>
+                <td class="py-1 pl-2 text-right font-mono">${Number(pair.live || 0)}</td>
+            </tr>
+        `).join('');
+
+        if (reportEl) {
+            reportEl.className = 'rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-[11px] text-emerald-950 space-y-2';
+            reportEl.innerHTML = `
+                <div class="font-bold text-emerald-900">RESTORATION DRILL PASSED (${escapeHtml(result.drillId || '')})</div>
+                <div>SHA-256 Checksum Verified: <code class="font-mono text-[10px] bg-white px-1.5 py-0.5 rounded border border-emerald-200">${escapeHtml(String(result.checksumSha256 || '').slice(0, 24))}...</code></div>
+                <div>Round-trip Firestore test verified <strong>${Number(result.verifiedSamples || 0)}</strong> representative record(s) and cleaned up temporary test data.</div>
+                <table class="w-full text-[11px] mt-1">
+                    <thead>
+                        <tr class="text-[10px] uppercase text-emerald-800">
+                            <th class="text-left pb-1">Collection</th>
+                            <th class="text-right pb-1 px-2">Backup</th>
+                            <th class="text-right pb-1 pl-2">Live DB</th>
+                        </tr>
+                    </thead>
+                    <tbody>${rowsHtml}</tbody>
+                </table>
+            `;
+            reportEl.classList.remove('hidden');
+        }
+        if (restoreBtn) restoreBtn.disabled = false;
+        showBanner('Database restoration drill PASSED and logged to Audit Trail.', 'success');
+    } catch (err) {
+        if (reportEl) {
+            reportEl.className = 'rounded-xl border border-red-300 bg-red-50 p-3 text-[11px] text-red-900';
+            reportEl.textContent = `Restoration drill FAILED: ${err?.message || 'Verification error'}`;
+            reportEl.classList.remove('hidden');
+        }
+        if (restoreBtn) restoreBtn.disabled = true;
+        showBanner(err?.message || 'Restoration drill failed.', 'error');
+    } finally {
+        if (drillBtn) {
+            drillBtn.disabled = false;
+            drillBtn.innerHTML = '<i data-lucide="check-circle-2" class="w-4 h-4"></i> Test Backup Restoration (Safe Drill)';
+            if (window.lucide) window.lucide.createIcons();
+        }
+    }
+}
+window.runDatabaseRestoreDrill = runDatabaseRestoreDrill;
+
+async function executeConfirmedDatabaseRestore() {
+    if (!window._loadedBackupSnapshot) {
+        showBanner('Load and verify a backup snapshot before restoring.', 'error');
+        return;
+    }
+    const confirmInput = document.getElementById('db-restore-confirm-input');
+    const confirmText = String(confirmInput?.value || '').trim().toUpperCase();
+    if (confirmText !== 'RESTORE') {
+        showBanner('Please type RESTORE in the confirmation field first.', 'error');
+        return;
+    }
+    if (!confirm('Restore core academic collections (faculty, rooms, programs, workloads, school years, settings) from this verified backup?')) {
+        return;
+    }
+
+    const restoreBtn = document.getElementById('btn-execute-db-restore');
+    if (restoreBtn) {
+        restoreBtn.disabled = true;
+        restoreBtn.textContent = 'Restoring...';
+    }
+    try {
+        const result = await apiFetch('/api/database/restore', {
+            method: 'POST',
+            body: JSON.stringify({
+                snapshot: window._loadedBackupSnapshot,
+                confirmText: 'RESTORE'
+            })
+        });
+        if (!result || !result.success) {
+            throw new Error(result?.error || 'Database restore failed.');
+        }
+        if (typeof loadSavedState === 'function') {
+            await loadSavedState();
+        }
+        showBanner(`Database restored successfully (${result.restoredDocs} documents). Reloading view...`, 'success');
+        setTimeout(() => window.location.reload(), 1200);
+    } catch (err) {
+        showBanner(err?.message || 'Failed to restore database.', 'error');
+        if (restoreBtn) {
+            restoreBtn.disabled = false;
+            restoreBtn.textContent = 'Restore Database';
+        }
+    }
+}
+window.executeConfirmedDatabaseRestore = executeConfirmedDatabaseRestore;
 
 document.addEventListener('DOMContentLoaded', initApp);
 // ✅ End of file. No extra brackets here.

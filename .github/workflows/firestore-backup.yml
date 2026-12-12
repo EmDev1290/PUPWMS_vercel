@@ -1,0 +1,62 @@
+name: Scheduled Cloud Firestore Backup & Restore Drill
+
+on:
+  schedule:
+    # Runs every Sunday at 18:00 UTC (Monday 02:00 AM Philippine Time)
+    - cron: '0 18 * * 0'
+  workflow_dispatch:
+    inputs:
+      run_restore_drill:
+        description: 'Run isolated Firestore restoration test after backup'
+        required: false
+        default: 'true'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+
+permissions:
+  contents: read
+
+jobs:
+  firestore-backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --omit=dev
+
+      - name: Export SHA-256 Verified Cloud Firestore Backup
+        env:
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID || 'pup-pq-scheduler-be242' }}
+          FIREBASE_SERVICE_ACCOUNT_BASE64: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_BASE64 }}
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT_BASE64" ]; then
+            echo "FIREBASE_SERVICE_ACCOUNT_BASE64 repository secret is not configured yet."
+            exit 1
+          fi
+          node scripts/firestore-backup.js --keep 14
+
+      - name: Verify Backup Integrity & Run Safe Isolated Restore Drill
+        if: ${{ github.event.inputs.run_restore_drill != 'false' }}
+        env:
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID || 'pup-pq-scheduler-be242' }}
+          FIREBASE_SERVICE_ACCOUNT_BASE64: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_BASE64 }}
+        run: |
+          LATEST_BACKUP="$(cat backups/latest-backup-path.txt)"
+          node scripts/firestore-restore.js --test-restore "$LATEST_BACKUP"
+
+      - name: Upload Private Backup Artifact (30-day Retention)
+        uses: actions/upload-artifact@v4
+        with:
+          name: firestore-backup-${{ github.run_id }}
+          path: backups/pup-pq-backup-*.json
+          retention-days: 30

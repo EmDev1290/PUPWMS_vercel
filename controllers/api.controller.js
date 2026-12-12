@@ -41,6 +41,26 @@ const ALLOWED_SETTINGS_KEYS = new Set([
     'schedule_locked'
 ]);
 const VALID_DAYS = new Set(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']);
+const ALLOWED_LOAD_TYPES = new Set([
+    'Regular Load',
+    'Part-Time Load',
+    'Temporary Substitute Load',
+    'Overload',
+    'Regular',
+    'Part-Time',
+    'Substitute',
+    'Temporary Substitute'
+]);
+const VALID_YEAR_LEVELS = new Set([
+    '1st Year',
+    '2nd Year',
+    '3rd Year',
+    '4th Year',
+    '5th Year',
+    'Bridging',
+    'Graduate',
+    'All'
+]);
 const isValidUsername = value => typeof value === 'string' && /^[a-zA-Z0-9._@-]{3,64}$/.test(value.trim());
 const isValidEmail = value => typeof value === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim()) && value.trim().length <= 255;
 
@@ -423,8 +443,8 @@ exports.createRoom = async (req, res) => {
         }
 
         try {
-            const { db } = require('../config/firestore');
-            await db.collection('rooms').doc(roomData.name).set(roomData, { merge: true });
+            const { db, sanitizeDocId } = require('../config/firestore');
+            await db.collection('rooms').doc(sanitizeDocId(roomData.name)).set(roomData, { merge: true });
         } catch (fsErr) { }
 
         await logAuditEvent(req, {
@@ -454,8 +474,17 @@ exports.deleteRoom = async (req, res) => {
         }
 
         try {
-            const { db } = require('../config/firestore');
-            await db.collection('rooms').doc(name).delete();
+            const { db, sanitizeDocId } = require('../config/firestore');
+            const trimmedName = name.trim();
+            const safeRoomId = sanitizeDocId(trimmedName);
+            await db.collection('rooms').doc(safeRoomId).delete().catch(() => { });
+            if (trimmedName !== safeRoomId && !trimmedName.includes('/')) {
+                await db.collection('rooms').doc(trimmedName).delete().catch(() => { });
+            }
+            const byNameSnap = await db.collection('rooms').where('name', '==', trimmedName).get().catch(() => null);
+            if (byNameSnap && !byNameSnap.empty) {
+                await Promise.all(byNameSnap.docs.map(d => d.ref.delete()));
+            }
         } catch (fsErr) { }
 
         await logAuditEvent(req, {
@@ -700,8 +729,8 @@ exports.createFaculty = async (req, res) => {
         }
 
         try {
-            const { db } = require('../config/firestore');
-            await db.collection('faculty').doc(String(mapped.id)).set(mapped, { merge: true });
+            const { db, sanitizeDocId } = require('../config/firestore');
+            await db.collection('faculty').doc(sanitizeDocId(mapped.id)).set(mapped, { merge: true });
             await logAuditEvent(req, {
                 action: 'FACULTY_SAVED',
                 category: 'Faculty Management',
@@ -733,8 +762,12 @@ exports.deleteFaculty = async (req, res) => {
         }
 
         try {
-            const { db } = require('../config/firestore');
-            await db.collection('faculty').doc(String(id)).delete();
+            const { db, sanitizeDocId } = require('../config/firestore');
+            const safeFacultyId = sanitizeDocId(id);
+            await db.collection('faculty').doc(safeFacultyId).delete().catch(() => { });
+            if (String(id) !== safeFacultyId && !String(id).includes('/')) {
+                await db.collection('faculty').doc(String(id)).delete().catch(() => { });
+            }
         } catch (fsErr) {
             console.warn('Firestore delete faculty warning:', fsErr.message);
         }
@@ -782,8 +815,24 @@ exports.updateFacultyStatus = async (req, res) => {
         }
 
         try {
-            const { db } = require('../config/firestore');
-            await db.collection('faculty').doc(String(id)).set({ active: nextActive }, { merge: true });
+            const { db, sanitizeDocId } = require('../config/firestore');
+            const safeFacultyId = sanitizeDocId(id);
+            const facRef = db.collection('faculty').doc(safeFacultyId);
+            const facDoc = await facRef.get().catch(() => null);
+            const facultyName = facDoc && facDoc.exists ? String(facDoc.data()?.name || '').trim() : '';
+            await facRef.set({ active: nextActive }, { merge: true });
+
+            // Phase 5 Database Consistency: when deactivating a faculty member in Firestore,
+            // remove their assigned loads so inactive faculty never remain on active timetables.
+            if (!nextActive && facultyName) {
+                const profLoadsSnap = await db.collection('loads').where('prof', '==', facultyName).get().catch(() => null);
+                if (profLoadsSnap && !profLoadsSnap.empty) {
+                    const batch = db.batch();
+                    profLoadsSnap.docs.forEach(d => batch.delete(d.ref));
+                    await batch.commit();
+                    deletedLoads = Math.max(deletedLoads, profLoadsSnap.size);
+                }
+            }
         } catch (fsErr) {
             console.warn('Firestore update faculty status warning:', fsErr.message);
         }
@@ -1195,9 +1244,10 @@ exports.createLoad = async (req, res) => {
         const l = req.body;
         const componentType = l?.component_type || 'Lec';
         if (!l || !isValidId(l.id) || !isText(l.prof, 255) || !isText(l.sub, 255)
-            || !isPositiveNumber(l.units) || Number(l.units) > 30
+            || !isPositiveNumber(l.units) || Number(l.units) < 0.5 || Number(l.units) > 12
             || !['Lec', 'Lab', 'Lec/Lab'].includes(componentType)
-            || !isText(l.loadType, 100) || !isText(l.sec, 100)
+            || !isText(l.loadType, 100) || !ALLOWED_LOAD_TYPES.has(l.loadType.trim())
+            || !isText(l.sec, 100)
             || !isText(l.room, 100) || !isText(l.building, 100)
             || !isText(l.day, 50) || !VALID_DAYS.has(l.day.trim())
             || !isText(l.time, 100)
@@ -1209,6 +1259,16 @@ exports.createLoad = async (req, res) => {
         const targetRange = parseTimeRangeServer(l.time);
         if (!targetRange) {
             return res.status(400).json({ error: 'Schedule time range format is invalid (expected "HH:MM AM - HH:MM PM").' });
+        }
+        // Phase 5 Database Input Validation: enforce valid campus operating window (6:00 AM - 11:00 PM)
+        // and verify scheduled time duration matches assigned hours/units.
+        if (targetRange.start < 360 || targetRange.end > 1380) {
+            return res.status(400).json({ error: 'Schedule time must be within valid campus operating hours (06:00 AM - 11:00 PM).' });
+        }
+        const durationMinutes = targetRange.end - targetRange.start;
+        const expectedMinutes = Math.round(Number(l.units) * 60);
+        if (Math.abs(durationMinutes - expectedMinutes) > 5) {
+            return res.status(400).json({ error: `Inconsistent schedule record: time slot duration (${(durationMinutes / 60).toFixed(1)}h) does not match assigned hours (${Number(l.units)}h).` });
         }
 
         const mapped = {
@@ -1228,10 +1288,13 @@ exports.createLoad = async (req, res) => {
             semester: l.semester || '1'
         };
 
-        // 4b. Server-side Schedule Integrity: verify active faculty & no professor/room/section time overlap
+        // 4b. Server-side Schedule Integrity: verify active faculty, valid room reference,
+        // professor/room/section time overlaps, and Firestore Lec/Lab subject hour limits
         try {
             let existingTermLoads = [];
             let facultyDocData = null;
+            let roomDocs = [];
+            let programDocData = null;
 
             if (knex.isMySqlAvailable() !== false) {
                 try {
@@ -1241,18 +1304,37 @@ exports.createLoad = async (req, res) => {
                     knex.setMySqlUnavailable();
                 }
             }
-            if (existingTermLoads.length === 0) {
-                const { db } = require('../config/firestore');
-                const [loadsSnap, profSnap] = await Promise.all([
+            if (existingTermLoads.length === 0 || !facultyDocData) {
+                const { db, sanitizeDocId } = require('../config/firestore');
+                const [loadsSnap, profSnap, roomsSnap, resolvedProg] = await Promise.all([
                     db.collection('loads').where('sy', '==', mapped.sy).get().catch(() => ({ docs: [] })),
-                    db.collection('faculty').where('name', '==', mapped.prof).limit(1).get().catch(() => ({ docs: [] }))
+                    db.collection('faculty').where('name', '==', mapped.prof).limit(1).get().catch(() => ({ docs: [] })),
+                    db.collection('rooms').get().catch(() => ({ docs: [] })),
+                    resolveProgramDoc(db, sanitizeDocId, mapped.program).catch(() => null)
                 ]);
-                existingTermLoads = loadsSnap.docs.map(d => d.data());
-                if (!profSnap.empty) facultyDocData = profSnap.docs[0].data();
+                if (existingTermLoads.length === 0) {
+                    existingTermLoads = loadsSnap.docs.map(d => d.data());
+                }
+                if (!facultyDocData && !profSnap.empty) facultyDocData = profSnap.docs[0].data();
+                roomDocs = roomsSnap.docs.map(d => d.data() || {});
+                programDocData = resolvedProg?.data || null;
             }
 
             if (facultyDocData && (facultyDocData.active === false || facultyDocData.active === 0 || facultyDocData.active === '0' || facultyDocData.active === 'false')) {
                 return res.status(400).json({ error: `Cannot assign load: ${mapped.prof} is currently Inactive.` });
+            }
+
+            // Referential check: if rooms registry is populated in Firestore, verify building+room exists
+            if (roomDocs.length > 0) {
+                const roomExists = roomDocs.some(r =>
+                    String(r.name || '').trim().toLowerCase() === mapped.room.toLowerCase()
+                    && String(r.building || '').trim().toLowerCase() === mapped.building.toLowerCase()
+                );
+                if (!roomExists) {
+                    return res.status(400).json({
+                        error: `Invalid room reference: "${mapped.building} - ${mapped.room}" does not exist in Room Management.`
+                    });
+                }
             }
 
             const targetSemNorm = normalizeSemesterKeyServer(mapped.semester);
@@ -1280,6 +1362,52 @@ exports.createLoad = async (req, res) => {
                     return res.status(409).json({
                         error: `Schedule conflict: Section ${mapped.sec} already has ${other.sub} (${other.prof}) on ${mapped.day} ${other.time}.`
                     });
+                }
+            }
+
+            // Phase 5 Firestore Lec/Lab Subject Hours Cap Validation
+            if (programDocData && Array.isArray(programDocData.subjects) && programDocData.subjects.length > 0) {
+                const targetYear = getYearLevelForSection(mapped.sec).toLowerCase();
+                const matchedSub = programDocData.subjects.find(s =>
+                    String(s.subject_name || '').trim().toLowerCase() === mapped.sub.toLowerCase()
+                    && (!s.year_level || String(s.year_level).trim().toLowerCase() === targetYear)
+                    && (s.is_bridging || normalizeSemesterKeyServer(s.semester) === targetSemNorm)
+                );
+                if (matchedSub) {
+                    const subjectHours = getSubjectHours(matchedSub);
+                    const sameSubLoads = existingTermLoads.filter(other =>
+                        other
+                        && Number(other.id) !== mapped.id
+                        && String(other.sub || '').trim().toLowerCase() === mapped.sub.toLowerCase()
+                        && String(other.sec || '').trim().toLowerCase() === mapped.sec.toLowerCase()
+                        && String(other.program || '').trim().toLowerCase() === mapped.program.toLowerCase()
+                        && normalizeSemesterKeyServer(other.semester) === targetSemNorm
+                    );
+                    const scheduled = { lec: 0, lab: 0 };
+                    sameSubLoads.forEach(existing => {
+                        const hours = Number(existing.units) || 0;
+                        const existingType = existing.component_type || 'Lec';
+                        if (existingType === 'Lec') scheduled.lec += hours;
+                        else if (existingType === 'Lab') scheduled.lab += hours;
+                        else {
+                            const lecUsed = Math.min(Math.max(0, subjectHours.lec - scheduled.lec), hours);
+                            scheduled.lec += lecUsed;
+                            scheduled.lab += Math.min(Math.max(0, subjectHours.lab - scheduled.lab), hours - lecUsed);
+                        }
+                    });
+                    const remaining = {
+                        lec: Math.max(0, subjectHours.lec - scheduled.lec),
+                        lab: Math.max(0, subjectHours.lab - scheduled.lab)
+                    };
+                    if (componentType === 'Lec' && mapped.units > remaining.lec + 0.01) {
+                        return res.status(400).json({ error: `Lecture hours limit reached (${scheduled.lec}/${subjectHours.lec} hrs completed).` });
+                    }
+                    if (componentType === 'Lab' && mapped.units > remaining.lab + 0.01) {
+                        return res.status(400).json({ error: `Laboratory hours limit reached (${scheduled.lab}/${subjectHours.lab} hrs completed).` });
+                    }
+                    if (componentType === 'Lec/Lab' && mapped.units > (remaining.lec + remaining.lab) + 0.01) {
+                        return res.status(400).json({ error: `Combined Lec/Lab hours exceed remaining curriculum hours (${remaining.lec} Lec + ${remaining.lab} Lab remaining).` });
+                    }
                 }
             }
         } catch (integrityErr) {
@@ -1638,8 +1766,10 @@ exports.createSubject = async (req, res) => {
         const isBridging = req.body.is_bridging === true || req.body.is_bridging === 1 || req.body.is_bridging === 'true';
         const { lec, lab, units } = getSubjectHours(req.body);
         if (!isText(program_name, 100) || !isText(year_level, 50)
+            || !VALID_YEAR_LEVELS.has(year_level.trim())
             || (!isBridging && !isValidSemester(semester)) || !isText(subject_name, 255)
             || !isNonNegativeNumber(lec) || !isNonNegativeNumber(lab)
+            || lec > 15 || lab > 15
             || units < 0.5 || units > 30) {
             return res.status(400).json({ error: 'Subject fields are invalid or exceed their allowed limits' });
         }
@@ -3117,4 +3247,280 @@ exports.createClientAuditLog = async (req, res) => {
         res.status(500).json({ error: err.message });
     }
 };
+
+// ============================================================
+// 12. PHASE 5: DATABASE BACKUP, RESTORATION DRILL & RECOVERY
+// ============================================================
+const BACKUP_EXPORT_COLLECTIONS = [
+    'faculty',
+    'rooms',
+    'programs',
+    'loads',
+    'school_years',
+    'settings',
+    'request_history',
+    'emails',
+    'audit_logs'
+];
+const CORE_RECOVERY_COLLECTIONS = [
+    'faculty',
+    'rooms',
+    'programs',
+    'loads',
+    'school_years',
+    'settings',
+    'request_history'
+];
+
+function serializeBackupValue(val) {
+    if (val === null || val === undefined) return val;
+    if (typeof val?.toDate === 'function') return val.toDate().toISOString();
+    if (typeof val === 'object' && typeof val._seconds === 'number') {
+        return new Date(val._seconds * 1000).toISOString();
+    }
+    if (Array.isArray(val)) return val.map(serializeBackupValue);
+    if (typeof val === 'object') {
+        const out = {};
+        for (const [k, v] of Object.entries(val)) {
+            out[k] = serializeBackupValue(v);
+        }
+        return out;
+    }
+    return val;
+}
+
+function computeBackupChecksum(collectionsObj) {
+    const crypto = require('crypto');
+    return crypto.createHash('sha256').update(JSON.stringify(collectionsObj), 'utf8').digest('hex');
+}
+
+function validateBackupSnapshotPayload(snapshot) {
+    if (!snapshot || typeof snapshot !== 'object') {
+        return { valid: false, error: 'Backup snapshot payload is missing or invalid.' };
+    }
+    if (snapshot.format !== 'pup-pq-firestore-backup' || !snapshot.collections || typeof snapshot.collections !== 'object') {
+        return { valid: false, error: 'Unrecognized backup format (expected pup-pq-firestore-backup v1.0).' };
+    }
+    const expectedChecksum = String(snapshot.checksumSha256 || '').trim().toLowerCase();
+    const actualChecksum = computeBackupChecksum(snapshot.collections);
+    if (!expectedChecksum || expectedChecksum !== actualChecksum) {
+        return {
+            valid: false,
+            error: 'SHA-256 checksum verification failed. Backup file may be corrupted or modified.'
+        };
+    }
+    const missingCore = ['faculty', 'rooms', 'programs', 'loads'].filter(col => !(col in snapshot.collections));
+    if (missingCore.length > 0) {
+        return {
+            valid: false,
+            error: `Backup is missing required academic collections: ${missingCore.join(', ')}.`
+        };
+    }
+    const counts = {};
+    let totalDocuments = 0;
+    for (const [col, docs] of Object.entries(snapshot.collections)) {
+        if (!docs || typeof docs !== 'object' || Array.isArray(docs)) {
+            return { valid: false, error: `Collection "${col}" is malformed.` };
+        }
+        const n = Object.keys(docs).length;
+        counts[col] = n;
+        totalDocuments += n;
+    }
+    return { valid: true, actualChecksum, counts, totalDocuments };
+}
+
+exports.exportDatabaseBackup = async (req, res) => {
+    try {
+        const { db } = require('../config/firestore');
+        const collections = {};
+        const counts = {};
+        let totalDocuments = 0;
+
+        // Principle of Least Privilege: browser-downloaded snapshots exclude password hashes (users collection)
+        for (const colName of BACKUP_EXPORT_COLLECTIONS) {
+            const snap = await db.collection(colName).get();
+            const docs = {};
+            snap.docs.forEach(doc => {
+                docs[doc.id] = serializeBackupValue(doc.data() || {});
+            });
+            collections[colName] = docs;
+            counts[colName] = snap.size;
+            totalDocuments += snap.size;
+        }
+
+        const checksumSha256 = computeBackupChecksum(collections);
+        const now = new Date();
+        const pad = n => String(n).padStart(2, '0');
+        const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+        const filename = `pup-pq-backup-${stamp}.json`;
+
+        const snapshot = {
+            format: 'pup-pq-firestore-backup',
+            version: '1.0',
+            projectId: process.env.FIREBASE_PROJECT_ID || 'pup-pq-scheduler-be242',
+            createdAt: now.toISOString(),
+            createdBy: req.user?.username || 'Academic Head',
+            scope: 'academic_and_audit',
+            checksumAlgorithm: 'sha256',
+            checksumSha256,
+            totalDocuments,
+            counts,
+            collections
+        };
+
+        await logAuditEvent(req, {
+            action: 'DATABASE_BACKUP_EXPORTED',
+            category: 'Database Security',
+            target: filename,
+            details: `Exported verified Firestore backup (${totalDocuments} documents across ${BACKUP_EXPORT_COLLECTIONS.length} collections; SHA-256 ${checksumSha256.slice(0, 12)}...).`
+        });
+
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+        res.send(JSON.stringify(snapshot, null, 2));
+    } catch (err) {
+        console.error('Export database backup error:', err);
+        res.status(500).json({ error: err.message || 'Failed to generate Firestore backup' });
+    }
+};
+
+exports.verifyDatabaseBackup = async (req, res) => {
+    try {
+        const snapshot = req.body?.snapshot || req.body;
+        const validation = validateBackupSnapshotPayload(snapshot);
+        if (!validation.valid) {
+            return res.status(400).json({ success: false, error: validation.error });
+        }
+
+        const { db } = require('../config/firestore');
+        const crypto = require('crypto');
+
+        // 1. Compare counts against live Firestore
+        const comparison = {};
+        for (const colName of CORE_RECOVERY_COLLECTIONS) {
+            const liveSnap = await db.collection(colName).get().catch(() => ({ size: 0 }));
+            comparison[colName] = {
+                backup: validation.counts[colName] || 0,
+                live: liveSnap.size
+            };
+        }
+
+        // 2. Execute isolated non-destructive round-trip restoration drill on Firestore
+        const drillId = `drill-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+        const testCol = db.collection('_restore_verification');
+        const createdRefs = [];
+        let verifiedSamples = 0;
+
+        try {
+            for (const colName of CORE_RECOVERY_COLLECTIONS) {
+                const docsMap = snapshot.collections[colName] || {};
+                const sampleEntries = Object.entries(docsMap).slice(0, 2);
+                for (const [docId, docData] of sampleEntries) {
+                    const testDocId = `${drillId}__${colName}__${String(docId).replace(/[\\/]/g, '_').slice(0, 60)}`;
+                    const ref = testCol.doc(testDocId);
+                    await ref.set({
+                        _drillId: drillId,
+                        _sourceCollection: colName,
+                        _sourceDocId: docId,
+                        _testedAt: new Date().toISOString(),
+                        data: docData
+                    });
+                    createdRefs.push(ref);
+
+                    const readBack = await ref.get();
+                    if (!readBack.exists) {
+                        throw new Error(`Read-back failed for ${colName}/${docId}`);
+                    }
+                    const expectedHash = crypto.createHash('sha256').update(JSON.stringify(docData)).digest('hex');
+                    const actualHash = crypto.createHash('sha256').update(JSON.stringify(readBack.data()?.data || {})).digest('hex');
+                    if (expectedHash !== actualHash) {
+                        throw new Error(`Field fidelity mismatch for ${colName}/${docId}`);
+                    }
+                    verifiedSamples++;
+                }
+            }
+        } finally {
+            if (createdRefs.length > 0) {
+                const batch = db.batch();
+                createdRefs.forEach(ref => batch.delete(ref));
+                await batch.commit().catch(() => { });
+            }
+        }
+
+        await logAuditEvent(req, {
+            action: 'DATABASE_RESTORE_TESTED',
+            category: 'Database Security',
+            target: drillId,
+            details: `Restoration drill PASSED: verified SHA-256 (${validation.actualChecksum.slice(0, 12)}...), ${validation.totalDocuments} total docs, and ${verifiedSamples} live Firestore round-trip sample(s) cleaned up.`
+        });
+
+        res.json({
+            success: true,
+            drillId,
+            createdAt: snapshot.createdAt || null,
+            checksumSha256: validation.actualChecksum,
+            totalDocuments: validation.totalDocuments,
+            verifiedSamples,
+            comparison
+        });
+    } catch (err) {
+        console.error('Verify database backup error:', err);
+        res.status(500).json({ success: false, error: err.message || 'Database restoration drill failed' });
+    }
+};
+
+exports.restoreDatabaseBackup = async (req, res) => {
+    try {
+        const { snapshot, confirmText } = req.body || {};
+        if (String(confirmText || '').trim().toUpperCase() !== 'RESTORE') {
+            return res.status(400).json({ error: 'Explicit confirmation ("RESTORE") is required to execute database recovery.' });
+        }
+        const validation = validateBackupSnapshotPayload(snapshot);
+        if (!validation.valid) {
+            return res.status(400).json({ error: validation.error });
+        }
+
+        const { db, sanitizeDocId } = require('../config/firestore');
+        let restoredDocs = 0;
+        const restoredCounts = {};
+
+        // Restore ONLY core academic collections — never overwrite users or immutable audit_logs
+        for (const colName of CORE_RECOVERY_COLLECTIONS) {
+            const docsMap = snapshot.collections[colName];
+            if (!docsMap || typeof docsMap !== 'object') continue;
+            const entries = Object.entries(docsMap);
+            for (let i = 0; i < entries.length; i += 400) {
+                const chunk = entries.slice(i, i + 400);
+                const batch = db.batch();
+                for (const [docId, docData] of chunk) {
+                    const safeId = colName === 'loads' || colName === 'request_history'
+                        ? String(docId).replace(/[\\/]/g, '_')
+                        : sanitizeDocId(docId);
+                    batch.set(db.collection(colName).doc(safeId), docData, { merge: true });
+                }
+                await batch.commit();
+                restoredDocs += chunk.length;
+            }
+            restoredCounts[colName] = entries.length;
+        }
+
+        await logAuditEvent(req, {
+            action: 'DATABASE_RESTORED',
+            category: 'Database Security',
+            target: `Backup ${snapshot.createdAt || 'unknown'}`,
+            details: `Restored ${restoredDocs} document(s) across ${Object.keys(restoredCounts).join(', ')} (SHA-256 ${validation.actualChecksum.slice(0, 12)}...). Users and audit_logs preserved.`
+        });
+
+        res.json({
+            success: true,
+            restoredDocs,
+            restoredCounts,
+            checksumSha256: validation.actualChecksum
+        });
+    } catch (err) {
+        console.error('Restore database backup error:', err);
+        res.status(500).json({ error: err.message || 'Database restoration failed' });
+    }
+};
+
 

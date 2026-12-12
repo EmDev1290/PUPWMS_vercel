@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * PUP PQ-Scheduler Automated Security & Firebase Configuration Audit Script
- * Phase 3 & Phase 4 – Threat Modeling, Backend Enforcement & Vulnerability Review
+ * Phases 3, 4 & 5 – Threat Modeling, Backend Enforcement & Database Security
  *
  * Run via: node scripts/security-audit.js
  */
@@ -213,8 +213,49 @@ if (apiCtrl.includes('ALLOWED_REQUEST_TYPES') && apiCtrl.includes('CHANGE_REQUES
     fail('Missing request validation or approval audit logging in controllers/api.controller.js');
 }
 
-// 7. Legacy / Unused Attack Surface Check
-console.log('\n7. Legacy / Residual Attack Surface Check');
+// 7. Phase 5 – Database Security, Least Privilege, Validation & Backup/Restore Readiness
+console.log('\n7. Phase 5 — Database Security Assessment & Backup/Restore Readiness');
+const protectedCollections = ['faculty', 'rooms', 'programs', 'loads', 'users', 'audit_logs', '_restore_verification'];
+const missingRulesCols = protectedCollections.filter(c => !(rules || '').includes(`match /${c}/`));
+if (missingRulesCols.length === 0) {
+    pass('firestore.rules defines explicit deny rules for faculty, rooms, programs, loads, users, audit_logs, and drill namespace');
+} else {
+    fail('firestore.rules is missing explicit collection deny rules', missingRulesCols.join(', '));
+}
+
+const fbJsonText = fbJsonRaw || '';
+if (gitignore.includes('backups/') && fbJsonText.includes('backups/**')) {
+    pass('Database backup snapshots (backups/) excluded from both Git (.gitignore) and Firebase Hosting (firebase.json)');
+} else {
+    fail('backups/ must be excluded in both .gitignore and firebase.json');
+}
+
+if (apiCtrl.includes('ALLOWED_LOAD_TYPES') && apiCtrl.includes('Inconsistent schedule record') && apiCtrl.includes('Invalid room reference')) {
+    pass('Server-side scheduling validation checks load type, operating hours, duration match, room reference, and Firestore Lec/Lab limits');
+} else {
+    fail('Missing Phase 5 database input or scheduling consistency checks in controllers/api.controller.js');
+}
+
+const backupScript = readRel('scripts/firestore-backup.js');
+const restoreScript = readRel('scripts/firestore-restore.js');
+const backupWorkflow = readRel('.github/workflows/firestore-backup.yml');
+if (backupScript && restoreScript && backupWorkflow) {
+    pass('Firestore backup CLI, restore/drill CLI, and scheduled GitHub Actions backup workflow present');
+} else {
+    fail('Missing Firestore backup script, restore script, or scheduled backup workflow');
+}
+
+const dbRoutesOk = /router\.get\s*\(\s*['"]\/database\/backup['"][^)]*requireAcademicHead/.test(apiRoutes)
+    && /router\.post\s*\(\s*['"]\/database\/verify-backup['"][^)]*requireAcademicHead/.test(apiRoutes)
+    && /router\.post\s*\(\s*['"]\/database\/restore['"][^)]*requireAcademicHead/.test(apiRoutes);
+if (dbRoutesOk) {
+    pass('Database backup, restore drill, and recovery API endpoints enforce verifyToken + requireAcademicHead');
+} else {
+    fail('Database backup/restore API routes missing Academic Head enforcement');
+}
+
+// 8. Legacy / Unused Attack Surface Check
+console.log('\n8. Legacy / Residual Attack Surface Check');
 const legacyPhp = readRel('Backend/api/faculty_analytics.php');
 if (legacyPhp) {
     warn('Legacy unauthenticated PHP file exists at Backend/api/faculty_analytics.php', 'Not deployed on Render/Firebase Hosting; do not expose on Apache/PHP servers');
