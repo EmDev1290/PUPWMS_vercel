@@ -9779,6 +9779,162 @@ function openEmailAllFacultyWorkloadsModal() {
                 </div>
 
                 <div>
+                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Email Subject Line</label>
+                    <input type="text" id="batch-email-subject" value="${escapeHtml(defaultSubjectTemplate)}" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-[#7f0000]" />
+                </div>
+
+                <div>
+                    <div class="flex items-center justify-between mb-1.5">
+                        <label class="text-xs font-bold text-slate-600 uppercase">Select Faculty Recipients</label>
+                        <div class="flex items-center gap-2">
+                            <button type="button" onclick="toggleSelectAllBatchFaculty(true)" class="text-[11px] font-bold text-emerald-700 hover:underline">Select All Eligible</button>
+                            <span class="text-slate-300">|</span>
+                            <button type="button" onclick="toggleSelectAllBatchFaculty(false)" class="text-[11px] font-bold text-slate-500 hover:underline">Deselect All</button>
+                        </div>
+                    </div>
+                    <div class="border border-slate-200 rounded-2xl overflow-hidden max-h-60 overflow-y-auto bg-white">
+                        <table class="w-full text-left border-collapse">
+                            <thead class="bg-slate-50 border-b border-slate-200 text-[10px] uppercase font-bold text-slate-500 sticky top-0">
+                                <tr>
+                                    <th class="p-3 text-center w-10">Pick</th>
+                                    <th class="p-3">Professor</th>
+                                    <th class="p-3">Email Address</th>
+                                    <th class="p-3">Workload</th>
+                                    <th class="p-3 text-right">Status</th>
+                                </tr>
+                            </thead>
+                            <tbody>${facultyRowsHtml}</tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-slate-600 uppercase mb-1">Additional Notes / Instructions (Optional)</label>
+                    <textarea id="batch-email-notes" rows="2" placeholder="e.g. Please review your official workload and report any conflicts to the Academic Head office." class="w-full rounded-xl border border-slate-200 bg-white p-2.5 text-xs text-slate-700 outline-none focus:ring-2 focus:ring-[#7f0000]"></textarea>
+                </div>
+
+                <div id="batch-progress-container" class="hidden p-3 bg-slate-50 border border-slate-200 rounded-2xl space-y-2">
+                    <div class="flex items-center justify-between text-xs font-semibold text-slate-700">
+                        <span id="batch-progress-label">Preparing batch email dispatch...</span>
+                        <span id="batch-progress-percent">0%</span>
+                    </div>
+                    <div class="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+                        <div id="batch-progress-bar" class="h-full bg-emerald-600 transition-all duration-300" style="width: 0%"></div>
+                    </div>
+                </div>
+
+                <div class="border-t border-slate-200 pt-3 flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <button type="button" onclick="dispatchBatchWebmailBcc('outlook')" class="px-3 py-2 rounded-xl bg-[#0078d4] hover:bg-[#0060aa] text-white text-[11px] font-semibold transition flex items-center gap-1.5">
+                            <i data-lucide="mail" class="w-3.5 h-3.5"></i> Outlook BCC
+                        </button>
+                        <button type="button" onclick="dispatchBatchWebmailBcc('gmail')" class="px-3 py-2 rounded-xl bg-[#ea4335] hover:bg-[#d93025] text-white text-[11px] font-semibold transition flex items-center gap-1.5">
+                            <i data-lucide="send" class="w-3.5 h-3.5"></i> Gmail BCC
+                        </button>
+                        <button type="button" onclick="dispatchBatchWebmailBcc('mailto')" class="px-3 py-2 rounded-xl bg-slate-700 hover:bg-slate-800 text-white text-[11px] font-semibold transition flex items-center gap-1.5">
+                            <i data-lucide="external-link" class="w-3.5 h-3.5"></i> Mail App
+                        </button>
+                    </div>
+                    <button type="button" id="btn-batch-send-now" onclick="sendBatchEmailsNow()" class="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow transition flex items-center gap-1.5 cursor-pointer">
+                        Send via System SMTP (${facultyList.filter(f => f.hasEmail && f.loads.length > 0).length})
+                    </button>
+                </div>
+            </div>
+        `
+    });
+
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+    updateBatchSelectedCount();
+
+    window.sendBatchEmailsNow = async () => {
+        const selectedCheckboxes = Array.from(document.querySelectorAll('.batch-faculty-checkbox:checked'));
+        const selectedIds = selectedCheckboxes.map(cb => cb.dataset.id);
+        const targets = facultyList.filter(f => selectedIds.includes(String(f.id)) && f.hasEmail);
+
+        if (!targets.length) {
+            return showBanner('Please select at least one eligible faculty member first.', 'error');
+        }
+
+        const subject = document.getElementById('batch-email-subject')?.value.trim() || defaultSubjectTemplate;
+        const notes = document.getElementById('batch-email-notes')?.value.trim() || '';
+        const progressContainer = document.getElementById('batch-progress-container');
+        const progressLabel = document.getElementById('batch-progress-label');
+        const progressPercent = document.getElementById('batch-progress-percent');
+        const progressBar = document.getElementById('batch-progress-bar');
+        const sendBtn = document.getElementById('btn-batch-send-now');
+
+        if (progressContainer) progressContainer.classList.remove('hidden');
+        if (sendBtn) {
+            sendBtn.disabled = true;
+            sendBtn.innerText = 'Sending...';
+        }
+
+        let sentSuccessCount = 0;
+        let failedCount = 0;
+
+        for (let i = 0; i < targets.length; i++) {
+            const fItem = targets[i];
+            const pct = Math.round(((i) / targets.length) * 100);
+            if (progressLabel) progressLabel.innerText = `Sending to ${fItem.name} (${i + 1}/${targets.length})...`;
+            if (progressPercent) progressPercent.innerText = `${pct}%`;
+            if (progressBar) progressBar.style.width = `${pct}%`;
+
+            const statusCell = document.getElementById(`batch-status-${fItem.id}`);
+            if (statusCell) {
+                statusCell.innerHTML = `<span class="inline-flex items-center text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider bg-blue-100 text-blue-700 animate-pulse">Sending...</span>`;
+            }
+
+            try {
+                const bodyHtml = generateFacultyHtml(fItem, notes);
+                const attachments = [];
+                try {
+                    if (typeof window.buildFacultyWorkloadWorkbookBuffer === 'function') {
+                        const b64Data = await window.buildFacultyWorkloadWorkbookBuffer(fItem.name);
+                        if (b64Data) {
+                            const safeProf = fItem.name.replace(/[^a-zA-Z0-9_-]/g, '_');
+                            attachments.push({
+                                filename: `Faculty_Workload_${safeProf}.xlsx`,
+                                content: b64Data,
+                                encoding: 'base64',
+                                contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+                            });
+                        }
+                    }
+                } catch (_) { }
+
+                const res = await apiFetch('/api/emails', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        recipient: fItem.email,
+                        recipient_email: fItem.email,
+                        recipient_name: fItem.name,
+                        subject: `${subject} - ${fItem.name}`,
+                        body: bodyHtml,
+                        status: 'sent',
+                        attachments
+                    })
+                });
+                if (typeof recordEmailDispatched === 'function') {
+                    recordEmailDispatched(res?.email || {
+                        id: res?.id || Date.now(),
+                        recipient: fItem.email,
+                        recipient_email: fItem.email,
+                        recipient_name: fItem.name,
+                        subject: `${subject} - ${fItem.name}`,
+                        body: bodyHtml,
+                        status: res?.delivery?.delivered ? 'sent' : 'logged',
+                        created_at: new Date().toISOString()
+                    });
+                }
+                sentSuccessCount++;
+                if (statusCell) {
+                    statusCell.innerHTML = res?.delivery?.delivered
+                        ? `<span class="inline-flex items-center text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider bg-emerald-100 text-emerald-700">Sent</span>`
+                        : `<span class="inline-flex items-center text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider bg-amber-100 text-amber-800">Logged</span>`;
+                }
+            } catch (err) {
+                failedCount++;
+                if (statusCell) {
                     statusCell.innerHTML = `<span class="inline-flex items-center text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider bg-rose-100 text-rose-700" title="${escapeHtml(err.message || 'Send failed')}">Failed</span>`;
                 }
             }

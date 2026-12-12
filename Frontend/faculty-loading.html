@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -10,6 +11,7 @@
     <link rel="stylesheet" href="../style/style.css">
     <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script>
 </head>
+
 <body class="bg-gray-50 text-gray-800">
     <div class="flex h-screen overflow-hidden">
         <aside class="w-80 bg-[#7f0000] text-white flex flex-col justify-between border-r border-[#660000] h-screen">
@@ -17,7 +19,8 @@
                 <div class="p-6 flex items-center justify-between border-b border-[#660000] flex-shrink-0">
                     <div class="flex items-center gap-3">
                         <div class="w-10 h-10 rounded-full overflow-hidden bg-white flex-shrink-0">
-                            <img src="../style/PUP LOGO.png" onerror="this.src='https://placehold.co/150x150?text=PUP'" alt="Logo" class="w-full h-full object-cover">
+                            <img src="../style/PUP LOGO.png" onerror="this.src='https://placehold.co/150x150?text=PUP'"
+                                alt="Logo" class="w-full h-full object-cover">
                         </div>
                         <div>
                             <h2 class="text-sm font-bold tracking-wide uppercase">PUP PQ-SCHEDULER</h2>
@@ -26,43 +29,53 @@
                     </div>
                 </div>
                 <nav class="space-y-1 px-4 py-4 flex-shrink-0 overflow-y-auto">
-                    <a href="dashboard.html" class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
+                    <a href="dashboard.html"
+                        class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
                         <i data-lucide="grid" class="w-4 h-4 text-yellow-300"></i>
                         <span>Dashboard</span>
                     </a>
-                    <a href="program-resources.html" class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
+                    <a href="program-resources.html"
+                        class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
                         <i data-lucide="layers" class="w-4 h-4 text-yellow-300"></i>
                         <span>Program Resources</span>
                     </a>
-                    <a href="faculty-profile.html" class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
+                    <a href="faculty-profile.html"
+                        class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
                         <i data-lucide="user-check" class="w-4 h-4 text-yellow-300"></i>
                         <span>Faculty Profile</span>
                     </a>
-                    <a href="faculty-status.html" class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
+                    <a href="faculty-status.html"
+                        class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
                         <i data-lucide="list-check" class="w-4 h-4 text-yellow-300"></i>
                         <span>Faculty Status</span>
                     </a>
-                    <a href="faculty-loading.html" class="sidebar-item active-nav flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
+                    <a href="faculty-loading.html"
+                        class="sidebar-item active-nav flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
                         <i data-lucide="package" class="w-4 h-4 text-yellow-300"></i>
                         <span>Faculty Loading</span>
                     </a>
-                    <a href="faculty-workloads.html" class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
+                    <a href="faculty-workloads.html"
+                        class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
                         <i data-lucide="book-open" class="w-4 h-4 text-yellow-300"></i>
                         <span>Faculty Workloads</span>
                     </a>
-                    <a href="section-timetables.html" class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
+                    <a href="section-timetables.html"
+                        class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
                         <i data-lucide="calendar" class="w-4 h-4 text-yellow-300"></i>
                         <span>Section Timetables</span>
                     </a>
-                    <a href="room-schedules.html" class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
+                    <a href="room-schedules.html"
+                        class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
                         <i data-lucide="map-pin" class="w-4 h-4 text-yellow-300"></i>
                         <span>Room Schedules</span>
                     </a>
-                    <a href="room-management.html" class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
+                    <a href="room-management.html"
+                        class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
                         <i data-lucide="door-open" class="w-4 h-4 text-yellow-300"></i>
                         <span>Room Management</span>
                     </a>
-                    <a href="file-management.html" class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
+                    <a href="file-management.html"
+                        class="sidebar-item flex items-center px-4 py-3 text-sm rounded-lg transition-all space-x-3 text-gray-100 hover:text-white">
                         <i data-lucide="folder-open" class="w-4 h-4 text-yellow-300"></i>
                         <span>File Management</span>
                     </a>
@@ -73,7 +86,8 @@
                     <p class="text-[9px] uppercase tracking-widest text-gray-300">ACADEMIC AIDE</p>
                     <p class="mt-0.5 truncate text-sm font-semibold text-white">aide_pq</p>
                 </div>
-                <a href="index.html" class="flex-shrink-0 text-[10px] font-semibold uppercase tracking-wide text-gray-100 hover:text-yellow-200">LOGOUT</a>
+                <a href="index.html"
+                    class="flex-shrink-0 text-[10px] font-semibold uppercase tracking-wide text-gray-100 hover:text-yellow-200">LOGOUT</a>
             </div>
         </aside>
         <main class="flex-1 overflow-y-auto p-8 custom-scrollbar bg-slate-50">
@@ -82,23 +96,38 @@
                 <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                     <div>
                         <h2 class="text-3xl font-bold text-gray-900">Faculty Loading</h2>
-                        <p class="text-sm text-gray-500 mt-2">Distribute Faculty Workload and schedule classes using the interactive calendar.</p>
+                        <p class="text-sm text-gray-500 mt-2">Distribute Faculty Workload and schedule classes using the
+                            interactive calendar.</p>
                     </div>
                     <div class="flex items-center gap-3">
                         <div class="relative group">
-                            <button class="px-4 py-2 rounded-2xl bg-slate-700 text-white text-sm font-semibold hover:bg-slate-800 flex items-center gap-1.5">
+                            <button
+                                class="px-4 py-2 rounded-2xl bg-slate-700 text-white text-sm font-semibold hover:bg-slate-800 flex items-center gap-1.5">
                                 <i data-lucide="download" class="w-4 h-4"></i>Export
                                 <i data-lucide="chevron-down" class="w-3 h-3"></i>
                             </button>
-                            <div class="absolute right-0 hidden group-hover:block bg-white border border-slate-200 rounded-xl shadow-lg z-50 py-1 min-w-[200px]">
-                                <div class="px-4 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Excel Export</div>
-                                <button onclick="exportProgramSchedule()" class="block w-full text-left px-4 py-2 text-xs hover:bg-slate-100 text-slate-700 font-medium">📋 Export This Program</button>
-                                <button onclick="exportAllProgramSchedules()" class="block w-full text-left px-4 py-2 text-xs hover:bg-slate-100 text-slate-700 font-medium">🌐 Export All Programs</button>
+                            <div
+                                class="absolute right-0 hidden group-hover:block bg-white border border-slate-200 rounded-xl shadow-lg z-50 py-1 min-w-[200px]">
+                                <div class="px-4 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                                    Excel Export</div>
+                                <button onclick="exportProgramSchedule()"
+                                    class="block w-full text-left px-4 py-2 text-xs hover:bg-slate-100 text-slate-700 font-medium">📋
+                                    Export This Program</button>
+                                <button onclick="exportAllProgramSchedules()"
+                                    class="block w-full text-left px-4 py-2 text-xs hover:bg-slate-100 text-slate-700 font-medium">🌐
+                                    Export All Programs</button>
                                 <div class="border-t border-slate-100 my-1"></div>
-                                <div class="px-4 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Reports</div>
-                                <button onclick="exportFacultyWorkloadSummarySheet()" class="block w-full text-left px-4 py-2 text-xs hover:bg-slate-100 text-emerald-900 font-bold">📊 Workload & Rates (One Sheet)</button>
-                                <button onclick="exportFacultyWorkloadReport()" class="block w-full text-left px-4 py-2 text-xs hover:bg-slate-100 text-slate-700 font-medium">📊 Workload Report</button>
-                                <button onclick="exportLoadDistributionSummary()" class="block w-full text-left px-4 py-2 text-xs hover:bg-slate-100 text-slate-700 font-medium">📈 Load Summary</button>
+                                <div class="px-4 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                                    Reports</div>
+                                <button onclick="exportFacultyWorkloadSummarySheet()"
+                                    class="block w-full text-left px-4 py-2 text-xs hover:bg-slate-100 text-emerald-900 font-bold">📊
+                                    Workload & Rates (One Sheet)</button>
+                                <button onclick="exportFacultyWorkloadReport()"
+                                    class="block w-full text-left px-4 py-2 text-xs hover:bg-slate-100 text-slate-700 font-medium">📊
+                                    Workload Report</button>
+                                <button onclick="exportLoadDistributionSummary()"
+                                    class="block w-full text-left px-4 py-2 text-xs hover:bg-slate-100 text-slate-700 font-medium">📈
+                                    Load Summary</button>
                             </div>
                         </div>
                     </div>
@@ -109,34 +138,48 @@
             <div class="bg-white p-6 rounded-3xl shadow-sm border border-gray-100 mt-6 space-y-4">
                 <div class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
                     <div>
-                        <label for="sy-selector" class="block text-[10px] font-bold text-gray-400 uppercase mb-1 tracking-wider">Academic Year:</label>
-                        <select id="sy-selector" class="w-full p-2.5 border border-slate-200 rounded-xl font-bold text-xs text-red-800 bg-white outline-none shadow-sm focus:ring-2 focus:ring-[#7f0000]/20 focus:border-[#7f0000]"></select>
+                        <label for="sy-selector"
+                            class="block text-[10px] font-bold text-gray-400 uppercase mb-1 tracking-wider">Academic
+                            Year:</label>
+                        <select id="sy-selector"
+                            class="w-full p-2.5 border border-slate-200 rounded-xl font-bold text-xs text-red-800 bg-white outline-none shadow-sm focus:ring-2 focus:ring-[#7f0000]/20 focus:border-[#7f0000]"></select>
                     </div>
                     <div>
-                        <label for="load-semester-selector" class="block text-[10px] font-bold text-gray-400 uppercase mb-1 tracking-wider">Semester:</label>
-                        <select id="load-semester-selector" class="w-full p-2.5 border border-slate-200 rounded-xl font-bold text-xs text-red-800 bg-white outline-none shadow-sm focus:ring-2 focus:ring-[#7f0000]/20 focus:border-[#7f0000]">
+                        <label for="load-semester-selector"
+                            class="block text-[10px] font-bold text-gray-400 uppercase mb-1 tracking-wider">Semester:</label>
+                        <select id="load-semester-selector"
+                            class="w-full p-2.5 border border-slate-200 rounded-xl font-bold text-xs text-red-800 bg-white outline-none shadow-sm focus:ring-2 focus:ring-[#7f0000]/20 focus:border-[#7f0000]">
                             <option value="1">1st Semester</option>
                             <option value="2">2nd Semester</option>
                             <option value="3">Summer Term</option>
                         </select>
                     </div>
                     <div>
-                        <label for="ld-prof" class="block text-[10px] font-bold text-gray-400 uppercase mb-1 tracking-wider">Select Professor:</label>
-                        <select id="ld-prof" class="w-full p-2.5 border border-slate-200 rounded-xl font-bold text-xs text-red-800 bg-white outline-none shadow-sm focus:ring-2 focus:ring-[#7f0000]/20 focus:border-[#7f0000]"></select>
+                        <label for="ld-prof"
+                            class="block text-[10px] font-bold text-gray-400 uppercase mb-1 tracking-wider">Select
+                            Professor:</label>
+                        <select id="ld-prof"
+                            class="w-full p-2.5 border border-slate-200 rounded-xl font-bold text-xs text-red-800 bg-white outline-none shadow-sm focus:ring-2 focus:ring-[#7f0000]/20 focus:border-[#7f0000]"></select>
                     </div>
                     <div>
-                        <label for="load-program-selector" class="block text-[10px] font-bold text-gray-400 uppercase mb-1 tracking-wider">Program Filter:</label>
-                        <select id="load-program-selector" class="w-full p-2.5 border border-slate-200 rounded-xl font-bold text-xs text-slate-700 bg-white outline-none shadow-sm focus:ring-2 focus:ring-[#7f0000]/20 focus:border-[#7f0000]">
+                        <label for="load-program-selector"
+                            class="block text-[10px] font-bold text-gray-400 uppercase mb-1 tracking-wider">Program
+                            Filter:</label>
+                        <select id="load-program-selector"
+                            class="w-full p-2.5 border border-slate-200 rounded-xl font-bold text-xs text-slate-700 bg-white outline-none shadow-sm focus:ring-2 focus:ring-[#7f0000]/20 focus:border-[#7f0000]">
                             <option value="All">All Programs</option>
                         </select>
                     </div>
                 </div>
                 <!-- Selected Professor Live Load Summary Bar -->
-                <div id="professor-loading-summary-bar" class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 text-xs">
+                <div id="professor-loading-summary-bar"
+                    class="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100 text-xs">
                     <div class="flex flex-wrap items-center gap-2">
                         <span id="prof-summary-name" class="font-bold text-slate-900">Select a professor</span>
-                        <span id="prof-summary-program" class="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-semibold uppercase text-slate-700"></span>
-                        <span id="prof-summary-classification" class="inline-flex items-center rounded-full bg-purple-50 border border-purple-100 px-2.5 py-0.5 text-[10px] font-semibold uppercase text-purple-700"></span>
+                        <span id="prof-summary-program"
+                            class="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-semibold uppercase text-slate-700"></span>
+                        <span id="prof-summary-classification"
+                            class="inline-flex items-center rounded-full bg-purple-50 border border-purple-100 px-2.5 py-0.5 text-[10px] font-semibold uppercase text-purple-700"></span>
                     </div>
                     <div id="prof-summary-units" class="flex flex-wrap items-center gap-2"></div>
                 </div>
@@ -145,17 +188,22 @@
             <!-- Main Interactive Calendar & Form Area -->
             <div class="grid grid-cols-1 lg:grid-cols-4 gap-6 mt-6">
                 <!-- Left: Calendar Area -->
-                <div class="lg:col-span-3 bg-white p-6 rounded-3xl shadow-sm border border-gray-100 flex flex-col min-h-[600px]">
+                <div
+                    class="lg:col-span-3 bg-white p-6 rounded-3xl shadow-sm border border-gray-100 flex flex-col min-h-[600px]">
                     <div class="flex items-center justify-between mb-4">
                         <h3 id="calendar-title-desc" class="text-base font-bold text-gray-900">Weekly Schedule Grid</h3>
-                        <span class="text-xs text-slate-400 font-medium">💡 Click empty cell to start scheduling or click card to edit</span>
+                        <span class="text-xs text-slate-400 font-medium">💡 Click empty cell to start scheduling or
+                            click card to edit</span>
                     </div>
-                    
-                    <div class="flex-1 overflow-x-auto overflow-y-auto max-h-[700px] border border-slate-100 rounded-2xl relative custom-scrollbar">
+
+                    <div
+                        class="flex-1 overflow-x-auto overflow-y-auto max-h-[700px] border border-slate-100 rounded-2xl relative custom-scrollbar">
                         <div class="min-w-[850px]">
                             <!-- Calendar Header Row -->
-                            <div class="grid grid-cols-[80px_repeat(7,minmax(0,1fr))] bg-slate-50 border-b border-slate-200 text-center text-xs font-semibold text-slate-600 sticky top-0 z-40 shadow-[0_1px_0_0_rgba(226,232,240,1)]">
-                                <div class="p-3 border-r border-slate-200 bg-slate-100 w-[80px] sticky left-0 z-50">Time</div>
+                            <div
+                                class="grid grid-cols-[80px_repeat(7,minmax(0,1fr))] bg-slate-50 border-b border-slate-200 text-center text-xs font-semibold text-slate-600 sticky top-0 z-40 shadow-[0_1px_0_0_rgba(226,232,240,1)]">
+                                <div class="p-3 border-r border-slate-200 bg-slate-100 w-[80px] sticky left-0 z-50">Time
+                                </div>
                                 <div class="p-3 border-r border-slate-200">Monday</div>
                                 <div class="p-3 border-r border-slate-200">Tuesday</div>
                                 <div class="p-3 border-r border-slate-200">Wednesday</div>
@@ -175,7 +223,8 @@
                 </div>
 
                 <!-- Right: Assignment Form Panel -->
-                <div class="lg:col-span-1 bg-white p-6 rounded-3xl shadow-sm border border-gray-100 flex flex-col h-fit sticky top-6">
+                <div
+                    class="lg:col-span-1 bg-white p-6 rounded-3xl shadow-sm border border-gray-100 flex flex-col h-fit sticky top-6">
                     <div class="mb-4 pb-2 border-b">
                         <h3 id="panel-form-title" class="text-lg font-bold text-gray-900">Assign Workload</h3>
                         <p class="text-xs text-slate-500 mt-0.5">Define workload detail for the selected slot.</p>
@@ -184,32 +233,42 @@
                     <div class="space-y-4">
                         <!-- Selected Time Indicator -->
                         <div class="bg-red-50/50 border border-red-100 rounded-2xl p-4 text-center">
-                            <span class="block text-[10px] uppercase font-bold tracking-wider text-red-700">Selected Day & Start Time</span>
-                            <span id="form-selected-slot-display" class="block text-sm font-bold text-red-950 mt-1">Please click a slot on calendar</span>
+                            <span class="block text-[10px] uppercase font-bold tracking-wider text-red-700">Selected Day
+                                & Start Time</span>
+                            <span id="form-selected-slot-display"
+                                class="block text-sm font-bold text-red-950 mt-1">Please click a slot on calendar</span>
                         </div>
 
-                        <div id="preferred-hint" class="hidden rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-[11px] text-amber-900 leading-snug">
+                        <div id="preferred-hint"
+                            class="hidden rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-[11px] text-amber-900 leading-snug">
                             Preferred subjects and times for this professor will appear here.
                         </div>
 
                         <div>
-                            <label for="ld-program" class="block text-xs font-semibold text-slate-600 mb-1">Program</label>
-                            <select id="ld-program" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none font-medium"></select>
+                            <label for="ld-program"
+                                class="block text-xs font-semibold text-slate-600 mb-1">Program</label>
+                            <select id="ld-program"
+                                class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none font-medium"></select>
                         </div>
 
                         <div>
-                            <label for="load-section-selector" class="block text-xs font-semibold text-slate-600 mb-1">Section</label>
-                            <select id="load-section-selector" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none font-medium"></select>
+                            <label for="load-section-selector"
+                                class="block text-xs font-semibold text-slate-600 mb-1">Section</label>
+                            <select id="load-section-selector"
+                                class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none font-medium"></select>
                         </div>
 
                         <div>
                             <label for="ld-sub" class="block text-xs font-semibold text-slate-600 mb-1">Subject</label>
-                            <select id="ld-sub" onchange="updateSelectedSubjectHours()" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none font-medium"></select>
+                            <select id="ld-sub" onchange="updateSelectedSubjectHours()"
+                                class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none font-medium"></select>
                         </div>
 
                         <div>
-                            <label for="ld-component-type" class="block text-xs font-semibold text-slate-600 mb-1">Component Type</label>
-                            <select id="ld-component-type" onchange="updateSelectedSubjectHours()" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none font-medium">
+                            <label for="ld-component-type"
+                                class="block text-xs font-semibold text-slate-600 mb-1">Component Type</label>
+                            <select id="ld-component-type" onchange="updateSelectedSubjectHours()"
+                                class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none font-medium">
                                 <option value="Lec">Lec</option>
                                 <option value="Lab">Lab</option>
                                 <option value="Lec/Lab">Lec/Lab</option>
@@ -217,8 +276,10 @@
                         </div>
 
                         <div>
-                            <label for="ld-category" class="block text-xs font-semibold text-slate-600 mb-1">Load Type</label>
-                            <select id="ld-category" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none font-medium">
+                            <label for="ld-category" class="block text-xs font-semibold text-slate-600 mb-1">Load
+                                Type</label>
+                            <select id="ld-category"
+                                class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none font-medium">
                                 <option>Regular Load</option>
                                 <option>Part-Time Load</option>
                                 <option>Temporary Substitute Load</option>
@@ -227,29 +288,43 @@
 
                         <div class="grid grid-cols-2 gap-3">
                             <div>
-                                <label for="ld-building" class="block text-xs font-semibold text-slate-600 mb-1">Building</label>
-                                <select id="ld-building" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none font-medium"></select>
+                                <label for="ld-building"
+                                    class="block text-xs font-semibold text-slate-600 mb-1">Building</label>
+                                <select id="ld-building"
+                                    class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none font-medium"></select>
                             </div>
                             <div>
-                                <label for="ld-room" class="block text-xs font-semibold text-slate-600 mb-1">Room</label>
-                                <select id="ld-room" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none font-medium"></select>
+                                <label for="ld-room"
+                                    class="block text-xs font-semibold text-slate-600 mb-1">Room</label>
+                                <select id="ld-room"
+                                    class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none font-medium"></select>
                             </div>
                         </div>
 
                         <div class="grid grid-cols-2 gap-3">
                             <div>
-                                <label for="ld-units" class="block text-xs font-semibold text-slate-600 mb-1">Hours</label>
-                                <input id="ld-units" type="number" value="3" min="0.5" max="12" step="0.5" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none font-medium focus:ring-2 focus:ring-[#7f0000]/20 focus:border-[#7f0000]" placeholder="e.g. 1.5 or 3" />
+                                <label for="ld-units"
+                                    class="block text-xs font-semibold text-slate-600 mb-1">Hours</label>
+                                <input id="ld-units" type="number" value="3" min="0.5" max="12" step="0.5"
+                                    class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none font-medium focus:ring-2 focus:ring-[#7f0000]/20 focus:border-[#7f0000]"
+                                    placeholder="e.g. 1.5 or 3" />
                             </div>
                             <div class="flex flex-col justify-end gap-2">
-                                <button onclick="saveLoad()" id="save-load-button" class="w-full py-2.5 rounded-xl bg-[#7f0000] text-white text-sm font-bold hover:bg-[#660000] transition shadow-xs">Apply Load</button>
-                                <button onclick="deleteSelectedLoad()" id="delete-load-button" class="hidden w-full py-2 rounded-xl border border-red-200 bg-red-50 text-red-600 text-sm font-bold hover:bg-red-100 transition shadow-xs">Remove</button>
+                                <button onclick="saveLoad()" id="save-load-button"
+                                    class="w-full py-2.5 rounded-xl bg-[#7f0000] text-white text-sm font-bold hover:bg-[#660000] transition shadow-xs">Apply
+                                    Load</button>
+                                <button onclick="deleteSelectedLoad()" id="delete-load-button"
+                                    class="hidden w-full py-2 rounded-xl border border-red-200 bg-red-50 text-red-600 text-sm font-bold hover:bg-red-100 transition shadow-xs">Remove</button>
                             </div>
                         </div>
 
                         <div id="form-edit-actions" class="hidden grid grid-cols-2 gap-3 pt-2">
-                            <button onclick="clearFormSelection()" class="w-full py-2.5 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 text-xs font-semibold">Clear Form</button>
-                            <button onclick="deleteSelectedLoad()" class="w-full py-2.5 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 text-xs font-semibold">Delete Load</button>
+                            <button onclick="clearFormSelection()"
+                                class="w-full py-2.5 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 text-xs font-semibold">Clear
+                                Form</button>
+                            <button onclick="deleteSelectedLoad()"
+                                class="w-full py-2.5 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 text-xs font-semibold">Delete
+                                Load</button>
                         </div>
                     </div>
                 </div>
@@ -258,11 +333,12 @@
     </div>
 
     <script src="../JS/tempDatabase.js"></script>
-    <script src="../JS/app.common.js?v=20261212-sec1"></script>
+    <script src="../JS/app.common.js?v=20261212-sec2"></script>
     <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
     <script src="../JS/app.excel-export.js?v=20261203-ui-fix"></script>
     <script src="../JS/app.modal.js?v=20261202-rt-sync"></script>
     <script src="../JS/app.export.js"></script>
     <script src="../JS/app.page-faculty-loading.js?v=20261204-prof-load"></script>
 </body>
+
 </html>
