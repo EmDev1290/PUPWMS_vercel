@@ -552,7 +552,7 @@ function selectCalendarCell(day, startStr) {
 
     document.getElementById('form-selected-slot-display').innerText = `${day} @ ${startStr}`;
     document.getElementById('panel-form-title').innerText = 'Assign Workload';
-    document.getElementById('save-load-button').innerText = 'Apply Load';
+    document.getElementById('save-load-button').innerText = (typeof isAcademicHeadUser === 'function' && !isAcademicHeadUser()) ? 'Request Load' : 'Apply Load';
 
     // Reset component & hide edit actions
     const componentSelect = document.getElementById('ld-component-type');
@@ -582,7 +582,7 @@ function editSelectedLoad(id, event) {
 
     document.getElementById('form-selected-slot-display').innerText = `${load.day} @ ${selectedTime}`;
     document.getElementById('panel-form-title').innerText = 'Edit Workload';
-    document.getElementById('save-load-button').innerText = 'Update Load';
+    document.getElementById('save-load-button').innerText = (typeof isAcademicHeadUser === 'function' && !isAcademicHeadUser()) ? 'Request Update' : 'Update Load';
 
     // Keep top professor selector synced to this load's professor
     const profSelect = document.getElementById('ld-prof');
@@ -632,7 +632,7 @@ function clearFormSelection() {
 
     document.getElementById('form-selected-slot-display').innerText = 'Please click a slot on calendar';
     document.getElementById('panel-form-title').innerText = 'Assign Workload';
-    document.getElementById('save-load-button').innerText = 'Apply Load';
+    document.getElementById('save-load-button').innerText = (typeof isAcademicHeadUser === 'function' && !isAcademicHeadUser()) ? 'Request Load' : 'Apply Load';
     document.getElementById('ld-units').value = 3;
     const componentSelect = document.getElementById('ld-component-type');
     if (componentSelect) componentSelect.value = 'Lec';
@@ -653,6 +653,19 @@ async function deleteSelectedLoad() {
     const load = State.db.loads.find(l => String(l.id) === String(currentLoadEditId));
     if (!load) return;
 
+    // Phase 4: Academic Aide workload deletions must pass through Academic Head approval
+    if (typeof isAcademicHeadUser === 'function' && !isAcademicHeadUser()) {
+        if (String(window.systemSettings?.schedule_locked) === 'true') {
+            showBanner('Schedules are currently locked by the Academic Head.', 'error');
+            return;
+        }
+        const queued = queueApprovalAction('load_delete', { loadId: load.id, load });
+        if (!queued) return;
+        clearFormSelection();
+        showBanner(`Removal request for ${load.sub} (${load.sec}) sent to the Academic Head for approval.`, 'info');
+        return;
+    }
+
     if (!confirm(`Delete workload: ${load.sub} (${load.sec}) for ${load.prof}?`)) return;
 
     try {
@@ -666,7 +679,7 @@ async function deleteSelectedLoad() {
         renderTimetableGrid();
         showBanner('Workload deleted successfully!', 'success');
     } catch (error) {
-        showBanner('Could not remove the workload from the database.', 'error');
+        showBanner(error?.message || 'Could not remove the workload from the database.', 'error');
     }
 }
 
@@ -799,6 +812,20 @@ async function saveLoad() {
         program: assignedProgram
     };
 
+    // Phase 4: Academic Aide schedule/workload modifications must pass through Academic Head approval
+    if (typeof isAcademicHeadUser === 'function' && !isAcademicHeadUser()) {
+        if (String(window.systemSettings?.schedule_locked) === 'true') {
+            showBanner('Schedules are currently locked by the Academic Head.', 'error');
+            return;
+        }
+        const requestType = currentLoadEditId ? 'load_edit' : 'load_add';
+        const queued = queueApprovalAction(requestType, { load });
+        if (!queued) return;
+        clearFormSelection();
+        showBanner(`Workload ${currentLoadEditId ? 'update' : 'assignment'} for ${prof} (${section} · ${sub}) sent to the Academic Head for approval.`, 'info');
+        return;
+    }
+
     const previousLoads = [...State.db.loads];
     if (currentLoadEditId) {
         const index = State.db.loads.findIndex(l => String(l.id) === String(currentLoadEditId));
@@ -822,7 +849,7 @@ async function saveLoad() {
         showBanner(`Workload assigned to ${prof} (${section} · ${sub})!`, 'success');
     } catch (error) {
         State.db.loads = previousLoads;
-        showBanner('Could not save the workload to the database.', 'error');
+        showBanner(error?.message || 'Could not save the workload to the database.', 'error');
     }
 }
 

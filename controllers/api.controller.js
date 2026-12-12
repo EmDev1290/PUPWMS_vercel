@@ -5,7 +5,8 @@ const {
     generateRecoveryId,
     applyPrivacyMinimizationToFaculty,
     ensureMySqlAuditTable,
-    logAuditEvent
+    logAuditEvent,
+    ALLOWED_REQUEST_TYPES
 } = require('../utils/security');
 
 const isText = (value, maxLength) => typeof value === 'string'
@@ -582,9 +583,9 @@ exports.deleteSchoolYear = async (req, res) => {
         try {
             const { db, sanitizeDocId } = require('../config/firestore');
             const sanitizedId = sanitizeDocId(trimmedName);
-            await db.collection('school_years').doc(sanitizedId).delete().catch(() => {});
+            await db.collection('school_years').doc(sanitizedId).delete().catch(() => { });
             if (trimmedName !== sanitizedId && !trimmedName.includes('/')) {
-                await db.collection('school_years').doc(trimmedName).delete().catch(() => {});
+                await db.collection('school_years').doc(trimmedName).delete().catch(() => { });
             }
             const byNameSnap = await db.collection('school_years').where('name', '==', trimmedName).get().catch(() => null);
             if (byNameSnap && !byNameSnap.empty) {
@@ -829,17 +830,56 @@ const toIsoTimestamp = value => {
 exports.createRequestHistory = async (req, res) => {
     try {
         const request = req.body || {};
-        const id = String(request.id || `${Date.now()}-${Math.random().toString(16).slice(2)}`);
-        const type = String(request.type || 'system_request').slice(0, 100);
-        const requestedBy = String(request.requestedBy || req.user?.displayName || req.user?.username || 'Academic Aide').slice(0, 255);
-        const requestedByUsername = String(request.requestedByUsername || req.user?.username || '').slice(0, 100);
-        const remarks = String(request.remarks || '').slice(0, 2000);
-        const summary = String(request.summary || '').slice(0, 255);
-        const rawStatus = request.status || 'Pending';
-        const status = ['Pending', 'Approved', 'Rejected', 'Cancelled'].includes(rawStatus)
-            ? rawStatus
-            : 'Pending';
+        const isHead = isAcademicHeadRole(req.user);
+
+        // Enforce Schedule Lock if Academic Aide tries to submit a schedule/load change while schedules are locked
+        const rawType = String(request.type || '').trim();
+        if (!ALLOWED_REQUEST_TYPES.has(rawType)) {
+            return res.status(400).json({ error: `Invalid change request type "${rawType || 'unknown'}".` });
+        }
+        if (!isHead && (rawType === 'load_add' || rawType === 'load_edit' || rawType === 'load_delete') && await isScheduleLockedServer()) {
+            await logAuditEvent(req, {
+                action: 'SCHEDULE_TAMPER_BLOCKED',
+                category: 'Security',
+                target: rawType,
+                details: 'Blocked Academic Aide schedule change request while Schedule Lock is enabled.',
+                status: 'denied'
+            });
+            return res.status(403).json({ error: 'Schedules are currently locked by the Academic Head.' });
+        }
+
+        const remarks = String(request.remarks || '').trim().slice(0, 2000);
+        if (!isHead && !remarks) {
+            return res.status(400).json({ error: 'Aide remarks are required when submitting a change request for approval.' });
+        }
+
         const payload = request.payload && typeof request.payload === 'object' ? request.payload : {};
+
+        // Validate workload request payloads before saving to Firestore
+        if (rawType === 'load_add' || rawType === 'load_edit') {
+            const ld = payload.load || {};
+            if (!isText(ld.prof, 255) || !isText(ld.sub, 255) || !isText(ld.sec, 100)
+                || !isText(ld.room, 100) || !isText(ld.building, 100)
+                || !VALID_DAYS.has(String(ld.day || '').trim())
+                || !parseTimeRangeServer(ld.time)
+                || !isPositiveNumber(ld.units) || Number(ld.units) > 30) {
+                return res.status(400).json({ error: 'Proposed schedule load contains invalid or incomplete fields.' });
+            }
+        } else if (rawType === 'load_delete') {
+            if (!isValidId(payload.loadId || payload.load?.id)) {
+                return res.status(400).json({ error: 'Valid target load ID is required for load deletion request.' });
+            }
+        }
+
+        const { sanitizeDocId } = require('../config/firestore');
+        const id = sanitizeDocId(request.id || `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+        const type = rawType;
+        // Always derive actor identity from verified JWT (prevents actor spoofing)
+        const requestedBy = String(req.user?.displayName || req.user?.username || 'Academic Aide').slice(0, 255);
+        const requestedByUsername = String(req.user?.username || '').slice(0, 100);
+        const summary = String(request.summary || '').trim().slice(0, 255);
+        // Never allow non-Head clients to forge an Approved/Rejected status
+        const status = 'Pending';
         const nowDate = new Date();
         const nowIso = nowDate.toISOString();
 
@@ -884,6 +924,13 @@ exports.createRequestHistory = async (req, res) => {
         } catch (fsErr) {
             console.warn('Firestore save request history warning:', fsErr.message);
         }
+
+        await logAuditEvent(req, {
+            action: 'CHANGE_REQUEST_SUBMITTED',
+            category: 'Approvals',
+            target: `${type} (${id})`,
+            details: `${requestedBy} submitted "${summary || type}" for Academic Head approval. Remarks: ${remarks || 'None'}`
+        });
 
         res.json({
             success: true,
@@ -1044,6 +1091,86 @@ exports.updateRequestHistoryStatus = async (req, res) => {
         res.json({ success: true, id, status: nextStatus || 'updated', updatedAt: nowIso });
     } catch (err) {
         console.error('Error updating request history status:', err);
+        res.status(500).json({ error: err.message });
+    }
+};
+
+exports.approveRequestHistory = async (req, res) => {
+    try {
+        const { id } = req.params;
+        if (!id) return res.status(400).json({ error: 'Request ID is required' });
+        const reviewer = req.user?.displayName || req.user?.username || 'Academic Head';
+        const nowDate = new Date();
+        const nowIso = nowDate.toISOString();
+
+        if (knex.isMySqlAvailable() !== false) {
+            try {
+                await knex('request_history').where({ id }).update({ status: 'Approved', updated_at: nowDate });
+            } catch (_) {
+                knex.setMySqlUnavailable();
+            }
+        }
+        try {
+            const { db } = require('../config/firestore');
+            await db.collection('request_history').doc(String(id)).set({
+                status: 'Approved',
+                reviewed_by: reviewer,
+                reviewed_at: nowIso,
+                updated_at: nowIso
+            }, { merge: true });
+        } catch (fsErr) {
+            console.warn('Firestore approveRequestHistory warning:', fsErr.message);
+        }
+
+        await logAuditEvent(req, {
+            action: 'CHANGE_REQUEST_APPROVED',
+            category: 'Approvals',
+            target: String(id),
+            details: `Academic Head (${reviewer}) approved change request ${id}.`
+        });
+        res.json({ success: true, id, status: 'Approved', reviewedBy: reviewer, updatedAt: nowIso });
+    } catch (err) {
+        console.error('Error approving request history:', err);
+        res.status(500).json({ error: err.message });
+    }
+};
+
+exports.rejectRequestHistory = async (req, res) => {
+    try {
+        const { id } = req.params;
+        if (!id) return res.status(400).json({ error: 'Request ID is required' });
+        const reviewer = req.user?.displayName || req.user?.username || 'Academic Head';
+        const nowDate = new Date();
+        const nowIso = nowDate.toISOString();
+
+        if (knex.isMySqlAvailable() !== false) {
+            try {
+                await knex('request_history').where({ id }).update({ status: 'Rejected', updated_at: nowDate });
+            } catch (_) {
+                knex.setMySqlUnavailable();
+            }
+        }
+        try {
+            const { db } = require('../config/firestore');
+            await db.collection('request_history').doc(String(id)).set({
+                status: 'Rejected',
+                reviewed_by: reviewer,
+                reviewed_at: nowIso,
+                updated_at: nowIso
+            }, { merge: true });
+        } catch (fsErr) {
+            console.warn('Firestore rejectRequestHistory warning:', fsErr.message);
+        }
+
+        await logAuditEvent(req, {
+            action: 'CHANGE_REQUEST_REJECTED',
+            category: 'Approvals',
+            target: String(id),
+            details: `Academic Head (${reviewer}) rejected change request ${id}.`
+        });
+        res.json({ success: true, id, status: 'Rejected', reviewedBy: reviewer, updatedAt: nowIso });
+    } catch (err) {
+        console.error('Error rejecting request history:', err);
         res.status(500).json({ error: err.message });
     }
 };
@@ -1333,7 +1460,7 @@ exports.createProgram = async (req, res) => {
                 subjects: resolved.data.subjects || []
             }, { merge: true });
             if (resolved.legacyRef) {
-                await resolved.legacyRef.delete().catch(() => {});
+                await resolved.legacyRef.delete().catch(() => { });
             }
             firestoreSaved = true;
         } catch (fsErr) {
@@ -1398,10 +1525,10 @@ exports.renameProgram = async (req, res) => {
                 subjects: updatedSubjects
             }, { merge: true });
             if (oldDoc.ref.id !== newRef.id) {
-                await oldDoc.ref.delete().catch(() => {});
+                await oldDoc.ref.delete().catch(() => { });
             }
             if (oldDoc.legacyRef && oldDoc.legacyRef.id !== newRef.id) {
-                await oldDoc.legacyRef.delete().catch(() => {});
+                await oldDoc.legacyRef.delete().catch(() => { });
             }
 
             // Update loads and faculty referencing old program name
@@ -1481,7 +1608,7 @@ exports.createSection = async (req, res) => {
                 subjects: resolved.data.subjects || []
             }, { merge: true });
             if (resolved.legacyRef) {
-                await resolved.legacyRef.delete().catch(() => {});
+                await resolved.legacyRef.delete().catch(() => { });
             }
             firestoreSaved = true;
         } catch (fsErr) {
@@ -1566,7 +1693,7 @@ exports.createSubject = async (req, res) => {
                 subjects
             }, { merge: true });
             if (resolved.legacyRef) {
-                await resolved.legacyRef.delete().catch(() => {});
+                await resolved.legacyRef.delete().catch(() => { });
             }
             firestoreSaved = true;
         } catch (fsErr) {
@@ -1625,7 +1752,7 @@ exports.deleteSection = async (req, res) => {
                 subjects: resolved.data.subjects || []
             }, { merge: true });
             if (resolved.legacyRef) {
-                await resolved.legacyRef.delete().catch(() => {});
+                await resolved.legacyRef.delete().catch(() => { });
             }
             firestoreSaved = true;
         } catch (fsErr) {
@@ -1742,7 +1869,7 @@ exports.updateSubject = async (req, res) => {
                 subjects: subs
             }, { merge: true });
             if (resolved.legacyRef) {
-                await resolved.legacyRef.delete().catch(() => {});
+                await resolved.legacyRef.delete().catch(() => { });
             }
             firestoreSaved = true;
         } catch (fsErr) {
@@ -1824,7 +1951,7 @@ exports.deleteSubject = async (req, res) => {
                 subjects: finalSubs
             }, { merge: true });
             if (resolved.legacyRef) {
-                await resolved.legacyRef.delete().catch(() => {});
+                await resolved.legacyRef.delete().catch(() => { });
             }
             firestoreSaved = true;
         } catch (fsErr) {

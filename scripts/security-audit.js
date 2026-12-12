@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * PUP PQ-Scheduler Automated Security & Firebase Configuration Audit Script
- * Phase 3 – Threat Modeling & Periodic Vulnerability Review
+ * Phase 3 & Phase 4 – Threat Modeling, Backend Enforcement & Vulnerability Review
  *
  * Run via: node scripts/security-audit.js
  */
@@ -178,8 +178,43 @@ if (authCtrl.includes('login_ip_spray') && authCtrl.includes('LOGIN_LOCKED') && 
     fail('Missing progressive or IP-spray lockout protection in controllers/auth.controller.js');
 }
 
-// 6. Legacy / Unused Attack Surface Check
-console.log('\n6. Legacy / Residual Attack Surface Check');
+// 6. Phase 4 – Security by Design & Backend Enforcement
+console.log('\n6. Phase 4 — Backend Enforcement, Approval Workflow & Input Sanitization');
+const headOnlyWritePatterns = [
+    { label: "POST /loads", pattern: /router\.post\s*\(\s*['"]\/loads['"][^)]*requireAcademicHead/ },
+    { label: "DELETE /loads/:id", pattern: /router\.delete\s*\(\s*['"]\/loads\/:id['"][^)]*requireAcademicHead/ },
+    { label: "POST /faculty", pattern: /router\.post\s*\(\s*['"]\/faculty['"][^)]*requireAcademicHead/ },
+    { label: "DELETE /faculty/:id", pattern: /router\.delete\s*\(\s*['"]\/faculty\/:id['"][^)]*requireAcademicHead/ },
+    { label: "POST /rooms", pattern: /router\.post\s*\(\s*['"]\/rooms['"][^)]*requireAcademicHead/ },
+    { label: "DELETE /rooms", pattern: /router\.delete\s*\(\s*['"]\/rooms['"][^)]*requireAcademicHead/ },
+    { label: "POST /request-history/:id/approve", pattern: /router\.post\s*\(\s*['"]\/request-history\/:id\/approve['"][^)]*requireAcademicHead/ },
+    { label: "POST /request-history/:id/reject", pattern: /router\.post\s*\(\s*['"]\/request-history\/:id\/reject['"][^)]*requireAcademicHead/ }
+];
+let allHeadOnlyEnforced = true;
+for (const check of headOnlyWritePatterns) {
+    if (!check.pattern.test(apiRoutes)) {
+        fail(`Backend Head-only enforcement missing on ${check.label}`);
+        allHeadOnlyEnforced = false;
+    }
+}
+if (allHeadOnlyEnforced) {
+    pass('Direct faculty, room, workload, and approval/rejection routes all enforce requireAcademicHead');
+}
+
+if (serverJs.includes('sanitizeRequestPayloads')) {
+    pass('Global API payload sanitization middleware (prototype-pollution & null-byte stripping) mounted in server.js');
+} else {
+    fail('Missing sanitizeRequestPayloads middleware in server.js');
+}
+
+if (apiCtrl.includes('ALLOWED_REQUEST_TYPES') && apiCtrl.includes('CHANGE_REQUEST_SUBMITTED') && apiCtrl.includes('CHANGE_REQUEST_APPROVED') && apiCtrl.includes('CHANGE_REQUEST_REJECTED')) {
+    pass('Request payload allowlist validation and approval/rejection audit logging active in api.controller.js');
+} else {
+    fail('Missing request validation or approval audit logging in controllers/api.controller.js');
+}
+
+// 7. Legacy / Unused Attack Surface Check
+console.log('\n7. Legacy / Residual Attack Surface Check');
 const legacyPhp = readRel('Backend/api/faculty_analytics.php');
 if (legacyPhp) {
     warn('Legacy unauthenticated PHP file exists at Backend/api/faculty_analytics.php', 'Not deployed on Render/Firebase Hosting; do not expose on Apache/PHP servers');

@@ -227,6 +227,59 @@ async function logAuditEvent(req, options = {}) {
     }
 }
 
+// ============================================================
+// 6. PROTOTYPE-POLLUTION & PAYLOAD SANITIZATION GUARD (PHASE 4)
+// ============================================================
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const ALLOWED_REQUEST_TYPES = new Set([
+    'faculty_status',
+    'faculty_add',
+    'faculty_edit',
+    'faculty_delete',
+    'section_add',
+    'section_delete',
+    'subject_add',
+    'subject_edit',
+    'subject_delete',
+    'room_add',
+    'room_delete',
+    'load_add',
+    'load_edit',
+    'load_delete',
+    'file_upload',
+    'file_delete',
+    'database_scan'
+]);
+
+function sanitizeIncomingValue(value, depth = 0) {
+    if (depth > 8 || value === null || value === undefined) return value;
+    if (typeof value === 'string') {
+        return value.replace(/\u0000/g, '');
+    }
+    if (Array.isArray(value)) {
+        return value.map(item => sanitizeIncomingValue(item, depth + 1));
+    }
+    if (typeof value === 'object') {
+        const cleanObj = {};
+        for (const [k, v] of Object.entries(value)) {
+            if (DANGEROUS_KEYS.has(k)) continue;
+            cleanObj[k] = sanitizeIncomingValue(v, depth + 1);
+        }
+        return cleanObj;
+    }
+    return value;
+}
+
+function sanitizeRequestPayloads(req, res, next) {
+    if (req.body && typeof req.body === 'object') {
+        req.body = sanitizeIncomingValue(req.body);
+    }
+    if (req.query && typeof req.query === 'object') {
+        req.query = sanitizeIncomingValue(req.query);
+    }
+    next();
+}
+
 module.exports = {
     isAcademicHeadRole,
     validateStrongPassword,
@@ -238,5 +291,8 @@ module.exports = {
     maskLicenseNumber,
     applyPrivacyMinimizationToFaculty,
     ensureMySqlAuditTable,
-    logAuditEvent
+    logAuditEvent,
+    ALLOWED_REQUEST_TYPES,
+    sanitizeIncomingValue,
+    sanitizeRequestPayloads
 };

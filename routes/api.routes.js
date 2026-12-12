@@ -19,11 +19,15 @@ router.post('/faculty', verifyToken, requireAcademicHead, apiController.createFa
 router.patch('/faculty/:id/status', verifyToken, requireAcademicHead, apiController.updateFacultyStatus);
 router.delete('/faculty/:id', verifyToken, requireAcademicHead, apiController.deleteFaculty);
 
-router.post('/loads', verifyToken, apiController.createLoad);
-router.delete('/loads/:id', verifyToken, apiController.deleteLoad);
+// Phase 4: Prevent direct modification of workload records by non-Head users;
+// Academic Aides must submit load_add / load_edit / load_delete via /api/request-history for Academic Head approval.
+router.post('/loads', verifyToken, requireAcademicHead, apiController.createLoad);
+router.delete('/loads/:id', verifyToken, requireAcademicHead, apiController.deleteLoad);
 
 router.get('/request-history', verifyToken, apiController.getRequestHistory);
 router.post('/request-history', verifyToken, apiController.createRequestHistory);
+router.post('/request-history/:id/approve', verifyToken, requireAcademicHead, apiController.approveRequestHistory);
+router.post('/request-history/:id/reject', verifyToken, requireAcademicHead, apiController.rejectRequestHistory);
 router.patch('/request-history/:id/status', verifyToken, apiController.updateRequestHistoryStatus);
 
 router.post('/programs', verifyToken, requireAcademicHead, apiController.createProgram);

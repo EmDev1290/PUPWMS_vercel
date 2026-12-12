@@ -144,8 +144,9 @@ const apiRoutes = require('./routes/api.routes');
 const authRoutes = require('./routes/auth.routes');
 const verifyToken = require('./middleware/auth');
 const requireAcademicHead = verifyToken.requireAcademicHead;
-const { logAuditEvent } = require('./utils/security');
+const { logAuditEvent, sanitizeRequestPayloads } = require('./utils/security');
 
+app.use('/api', sanitizeRequestPayloads);
 app.use('/api', authRoutes);
 app.use('/api', apiRoutes);
 

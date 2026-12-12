@@ -1595,6 +1595,22 @@ async function updateApprovalStatusOnServer(itemId, status) {
     const user = getCurrentUserFromSession();
     if (!user?.token || !itemId) return;
     try {
+        if (status === 'Approved') {
+            const res = await fetch(`/api/request-history/${encodeURIComponent(itemId)}/approve`, {
+                method: 'POST',
+                headers: getAuthHeaders()
+            });
+            if (!res.ok) throw new Error(await parseApiErrorMessage(res, 'Failed to approve request'));
+            return;
+        }
+        if (status === 'Rejected') {
+            const res = await fetch(`/api/request-history/${encodeURIComponent(itemId)}/reject`, {
+                method: 'POST',
+                headers: getAuthHeaders()
+            });
+            if (!res.ok) throw new Error(await parseApiErrorMessage(res, 'Failed to reject request'));
+            return;
+        }
         await fetch(`/api/request-history/${encodeURIComponent(itemId)}/status`, {
             method: 'PATCH',
             headers: getAuthHeaders(),
@@ -2038,6 +2054,17 @@ async function applySingleApprovalItem(item) {
         });
         if (!response.ok) throw new Error(await response.text() || 'Failed to delete room');
         State.db.rooms = State.db.rooms.filter(room => !(room.name === item.payload.roomName && room.building === item.payload.building));
+    } else if ((item.type === 'load_add' || item.type === 'load_edit') && item.payload?.load) {
+        const load = item.payload.load;
+        await persistLoadToAPI(load);
+        const existingIdx = (State.db.loads || []).findIndex(l => String(l.id) === String(load.id));
+        if (existingIdx !== -1) State.db.loads[existingIdx] = load;
+        else State.db.loads.push(load);
+    } else if (item.type === 'load_delete') {
+        const targetId = item.payload?.loadId || item.payload?.load?.id;
+        if (!targetId) throw new Error('Missing target load ID');
+        await deleteLoadFromAPI(targetId);
+        State.db.loads = (State.db.loads || []).filter(l => String(l.id) !== String(targetId));
     } else if (item.type === 'file_delete' && item.payload?.fileName) {
         const response = await fetch('/api/delete-system-file', {
             method: 'DELETE',
@@ -2259,6 +2286,18 @@ function approvalHistorySummary(item) {
     if (item.type === 'subject_delete') return `Delete subject: ${payload.subjectName || 'Subject'}`;
     if (item.type === 'room_add') return `Add room: ${payload.roomName || 'Room'}`;
     if (item.type === 'room_delete') return `Delete room: ${payload.roomName || 'Room'}`;
+    if (item.type === 'load_add') {
+        const ld = payload.load || {};
+        return `Assign load: ${ld.prof || 'Professor'} — ${ld.sub || 'Subject'} (${ld.sec || ''}, ${ld.day || ''} ${ld.time || ''})`;
+    }
+    if (item.type === 'load_edit') {
+        const ld = payload.load || {};
+        return `Update load: ${ld.prof || 'Professor'} — ${ld.sub || 'Subject'} (${ld.sec || ''}, ${ld.day || ''} ${ld.time || ''})`;
+    }
+    if (item.type === 'load_delete') {
+        const ld = payload.load || {};
+        return `Delete load: ${ld.prof || 'Professor'} — ${ld.sub || 'Subject'} (${ld.sec || ''}, ${ld.day || ''} ${ld.time || ''})`;
+    }
     if (item.type === 'file_upload') return `Upload file: ${payload.fileName || 'File'}`;
     if (item.type === 'file_delete') return `Delete file: ${payload.fileName || 'File'}`;
     if (item.type === 'database_scan') return 'Database synchronization';
@@ -2392,12 +2431,16 @@ function setPageAccessRestrictions() {
         saveLoadBtn.disabled = isScheduleLocked;
         saveLoadBtn.classList.toggle('opacity-50', isScheduleLocked);
         saveLoadBtn.classList.toggle('cursor-not-allowed', isScheduleLocked);
-        saveLoadBtn.title = isScheduleLocked ? 'Schedules are currently locked by the Academic Head.' : '';
+        saveLoadBtn.textContent = isScheduleLocked ? 'Schedules Locked' : 'Request Load';
+        saveLoadBtn.title = isScheduleLocked
+            ? 'Schedules are currently locked by the Academic Head.'
+            : 'Submit workload change to the Academic Head for approval.';
     }
     if (deleteLoadBtn && !isHead) {
         deleteLoadBtn.disabled = isScheduleLocked;
         deleteLoadBtn.classList.toggle('opacity-50', isScheduleLocked);
         deleteLoadBtn.classList.toggle('cursor-not-allowed', isScheduleLocked);
+        deleteLoadBtn.textContent = 'Request Removal';
     }
 }
 
