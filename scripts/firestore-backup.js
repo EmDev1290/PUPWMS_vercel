@@ -64,14 +64,17 @@ function computeCollectionsChecksum(collectionsObj) {
 function parseArgs(argv) {
     const opts = {
         out: null,
-        keep: 14,
+        secondaryDir: null,
+        keep: 30,
         academicOnly: false
     };
     for (let i = 2; i < argv.length; i++) {
         if (argv[i] === '--out' && argv[i + 1]) {
             opts.out = argv[++i];
+        } else if (argv[i] === '--secondary-dir' && argv[i + 1]) {
+            opts.secondaryDir = argv[++i];
         } else if (argv[i] === '--keep' && argv[i + 1]) {
-            opts.keep = Math.max(1, parseInt(argv[++i], 10) || 14);
+            opts.keep = Math.max(1, parseInt(argv[++i], 10) || 30);
         } else if (argv[i] === '--academic-only') {
             opts.academicOnly = true;
         }
@@ -151,6 +154,26 @@ async function runBackup() {
     };
 
     fs.writeFileSync(outPath, JSON.stringify(snapshot, null, 2), 'utf8');
+
+    // Optional separate off-site / secondary storage mirror copy (Phase 7 BCDR 3-2-1)
+    if (opts.secondaryDir) {
+        const secDir = path.resolve(process.cwd(), opts.secondaryDir);
+        fs.mkdirSync(secDir, { recursive: true });
+        const secPath = path.join(secDir, path.basename(outPath));
+        fs.copyFileSync(outPath, secPath);
+        console.log(`  [MIRROR] Off-site secondary copy saved to: ${secPath}`);
+    }
+
+    // Record live BCDR backup telemetry in Firestore settings/bcdr_status
+    try {
+        await db.collection('settings').doc('bcdr_status').set({
+            lastBackupAt: snapshot.createdAt,
+            lastBackupFilename: path.basename(outPath),
+            lastBackupDocs: totalDocuments,
+            lastBackupChecksum: checksumSha256,
+            lastBackupSource: process.env.GITHUB_ACTIONS ? 'github_actions_scheduled' : 'cli'
+        }, { merge: true });
+    } catch (_) { }
 
     // Write a latest pointer file for automated restore verification workflows
     const latestFile = path.join(backupDir, 'latest-backup-path.txt');

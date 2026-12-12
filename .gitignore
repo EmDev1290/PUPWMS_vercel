@@ -16,3 +16,4 @@ service-account*.json
 public/
 backups/
 *.backup.json
+PUP_PQ_Offline_Continuity_Kit_*.xlsx

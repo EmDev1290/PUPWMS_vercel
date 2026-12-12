@@ -3388,6 +3388,15 @@ exports.exportDatabaseBackup = async (req, res) => {
             collections
         };
 
+        // Update live BCDR backup telemetry (Phase 7 RPO tracking)
+        await db.collection('settings').doc('bcdr_status').set({
+            lastBackupAt: snapshot.createdAt,
+            lastBackupFilename: filename,
+            lastBackupDocs: totalDocuments,
+            lastBackupChecksum: checksumSha256,
+            lastBackupSource: 'in_app_head'
+        }, { merge: true }).catch(() => { });
+
         await logAuditEvent(req, {
             action: 'DATABASE_BACKUP_EXPORTED',
             category: 'Database Security',
@@ -3467,6 +3476,14 @@ exports.verifyDatabaseBackup = async (req, res) => {
             }
         }
 
+        // Update live BCDR restoration drill telemetry (Phase 7 periodic drill tracking)
+        await db.collection('settings').doc('bcdr_status').set({
+            lastDrillAt: new Date().toISOString(),
+            lastDrillId: drillId,
+            lastDrillStatus: 'PASSED',
+            lastDrillSamples: verifiedSamples
+        }, { merge: true }).catch(() => { });
+
         await logAuditEvent(req, {
             action: 'DATABASE_RESTORE_TESTED',
             category: 'Database Security',
@@ -3491,7 +3508,7 @@ exports.verifyDatabaseBackup = async (req, res) => {
 
 exports.restoreDatabaseBackup = async (req, res) => {
     try {
-        const { snapshot, confirmText } = req.body || {};
+        const { snapshot, confirmText, collections: requestedCollections } = req.body || {};
         if (String(confirmText || '').trim().toUpperCase() !== 'RESTORE') {
             return res.status(400).json({ error: 'Explicit confirmation ("RESTORE") is required to execute database recovery.' });
         }
@@ -3500,12 +3517,20 @@ exports.restoreDatabaseBackup = async (req, res) => {
             return res.status(400).json({ error: validation.error });
         }
 
+        const allowedRecoverySet = new Set(CORE_RECOVERY_COLLECTIONS);
+        const targetCollections = Array.isArray(requestedCollections) && requestedCollections.length > 0
+            ? requestedCollections.filter(c => allowedRecoverySet.has(c))
+            : CORE_RECOVERY_COLLECTIONS;
+        if (targetCollections.length === 0) {
+            return res.status(400).json({ error: 'Please select at least one valid academic collection to restore.' });
+        }
+
         const { db, sanitizeDocId } = require('../config/firestore');
         let restoredDocs = 0;
         const restoredCounts = {};
 
-        // Restore ONLY core academic collections — never overwrite users or immutable audit_logs
-        for (const colName of CORE_RECOVERY_COLLECTIONS) {
+        // Restore ONLY selected core academic collections — never overwrite users or immutable audit_logs
+        for (const colName of targetCollections) {
             const docsMap = snapshot.collections[colName];
             if (!docsMap || typeof docsMap !== 'object') continue;
             const entries = Object.entries(docsMap);
@@ -3524,11 +3549,18 @@ exports.restoreDatabaseBackup = async (req, res) => {
             restoredCounts[colName] = entries.length;
         }
 
+        await db.collection('settings').doc('bcdr_status').set({
+            lastRestoreAt: new Date().toISOString(),
+            lastRestoreDocs: restoredDocs,
+            lastRestoreCollections: Object.keys(restoredCounts),
+            lastRestoreBy: req.user?.username || 'Academic Head'
+        }, { merge: true }).catch(() => { });
+
         await logAuditEvent(req, {
             action: 'DATABASE_RESTORED',
             category: 'Database Security',
             target: `Backup ${snapshot.createdAt || 'unknown'}`,
-            details: `Restored ${restoredDocs} document(s) across ${Object.keys(restoredCounts).join(', ')} (SHA-256 ${validation.actualChecksum.slice(0, 12)}...). Users and audit_logs preserved.`
+            details: `Restored ${restoredDocs} document(s) across [${Object.keys(restoredCounts).join(', ')}] (SHA-256 ${validation.actualChecksum.slice(0, 12)}...). Users and audit_logs preserved.`
         });
 
         res.json({
@@ -3540,6 +3572,96 @@ exports.restoreDatabaseBackup = async (req, res) => {
     } catch (err) {
         console.error('Restore database backup error:', err);
         res.status(500).json({ error: err.message || 'Database restoration failed' });
+    }
+};
+
+exports.getBcdrStatus = async (req, res) => {
+    try {
+        const { db } = require('../config/firestore');
+        const doc = await db.collection('settings').doc('bcdr_status').get().catch(() => ({ exists: false }));
+        const status = doc.exists ? (doc.data() || {}) : {};
+        const nowMs = Date.now();
+        const rpoTargetHours = 24;
+        const rtoTargetHours = 2;
+        const drillTargetDays = 30;
+
+        const lastBackupMs = status.lastBackupAt ? new Date(status.lastBackupAt).getTime() : 0;
+        const lastDrillMs = status.lastDrillAt ? new Date(status.lastDrillAt).getTime() : 0;
+        const hoursSinceBackup = lastBackupMs ? Number(((nowMs - lastBackupMs) / (1000 * 60 * 60)).toFixed(1)) : null;
+        const daysSinceDrill = lastDrillMs ? Number(((nowMs - lastDrillMs) / (1000 * 60 * 60 * 24)).toFixed(1)) : null;
+
+        res.json({
+            success: true,
+            objectives: {
+                rpoTargetHours,
+                rtoTargetHours,
+                drillTargetDays
+            },
+            status: {
+                ...status,
+                hoursSinceBackup,
+                daysSinceDrill,
+                rpoCompliant: hoursSinceBackup !== null && hoursSinceBackup <= rpoTargetHours,
+                drillCompliant: daysSinceDrill !== null && daysSinceDrill <= drillTargetDays
+            },
+            restorationPriority: [
+                { tier: 'Tier 0 (RTO <= 30m)', functions: 'Authentication, RBAC & Firestore Security Rules' },
+                { tier: 'Tier 1 (RTO <= 1h)', functions: 'Core Master Data (faculty, rooms, programs, school_years)' },
+                { tier: 'Tier 1 (RTO <= 2h)', functions: 'Class Workloads & Timetables (loads, settings)' },
+                { tier: 'Tier 2 (RTO <= 4h)', functions: 'Approval Queue (request_history) & File Management' },
+                { tier: 'Tier 3 (RTO <= 24h)', functions: 'Email Dispatch Logs, Analytics & Exports' }
+            ]
+        });
+    } catch (err) {
+        console.error('Get BCDR status error:', err);
+        res.status(500).json({ error: err.message || 'Failed to fetch BCDR status' });
+    }
+};
+
+exports.exportOfflineContinuityKit = async (req, res) => {
+    try {
+        const { db } = require('../config/firestore');
+        const xlsx = require('xlsx');
+        const { buildContinuityWorkbook } = require('../scripts/export-offline-continuity-kit');
+
+        const collections = {};
+        for (const colName of ['faculty', 'rooms', 'programs', 'loads', 'school_years']) {
+            const snap = await db.collection(colName).get();
+            const docs = {};
+            snap.docs.forEach(doc => {
+                docs[doc.id] = serializeBackupValue(doc.data() || {});
+            });
+            collections[colName] = docs;
+        }
+
+        const checksumSha256 = computeBackupChecksum(collections);
+        const now = new Date();
+        const snapshot = {
+            format: 'pup-pq-firestore-backup',
+            version: '1.0',
+            createdAt: now.toISOString(),
+            checksumSha256,
+            collections
+        };
+
+        const wb = buildContinuityWorkbook(snapshot);
+        const buffer = xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' });
+        const stamp = now.toISOString().slice(0, 10).replace(/-/g, '');
+        const filename = `PUP_PQ_Offline_Continuity_Kit_${stamp}.xlsx`;
+
+        await logAuditEvent(req, {
+            action: 'OFFLINE_CONTINUITY_KIT_EXPORTED',
+            category: 'Database Security',
+            target: filename,
+            details: `Exported Offline Spreadsheet Scheduling Continuity Kit (${Object.keys(collections.loads).length} loads, ${Object.keys(collections.faculty).length} faculty, ${Object.keys(collections.rooms).length} rooms).`
+        });
+
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+        res.send(buffer);
+    } catch (err) {
+        console.error('Export offline continuity kit error:', err);
+        res.status(500).json({ error: err.message || 'Failed to generate Offline Continuity Kit' });
     }
 };
 

@@ -823,7 +823,7 @@ function logClientAuditEvent(action, category = 'Data Export', target = '', deta
             method: 'POST',
             headers: getAuthHeaders(),
             body: JSON.stringify({ action, category, target, details })
-        }).catch(() => {});
+        }).catch(() => { });
     } catch (_) { }
 }
 window.logClientAuditEvent = logClientAuditEvent;
@@ -5585,8 +5585,8 @@ function displaySelectedFacultyProfile() {
                 <div class="rounded-3xl bg-emerald-50/50 p-4 border border-emerald-100">
                     <p class="text-xs uppercase text-emerald-700 font-semibold">Rate / Day</p>
                     ${(faculty.sensitiveFieldsMasked || faculty.ratePerDay === null)
-                        ? '<p class="mt-2 text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-1.5 w-fit">🔒 Restricted — Academic Head Only (RA 10173)</p>'
-                        : `<p class="mt-2 font-bold text-emerald-900 text-base">₱${Number(faculty.ratePerDay || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>`}
+            ? '<p class="mt-2 text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-1.5 w-fit">🔒 Restricted — Academic Head Only (RA 10173)</p>'
+            : `<p class="mt-2 font-bold text-emerald-900 text-base">₱${Number(faculty.ratePerDay || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>`}
                 </div>
             </div>
 

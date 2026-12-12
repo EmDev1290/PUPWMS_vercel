@@ -1,9 +1,9 @@
-name: Scheduled Cloud Firestore Backup & Restore Drill
+name: Daily Cloud Firestore Backup, Continuity Kit & Weekly Restore Drill
 
 on:
   schedule:
-    # Runs every Sunday at 18:00 UTC (Monday 02:00 AM Philippine Time)
-    - cron: '0 18 * * 0'
+    # Daily backup at 18:00 UTC (02:00 AM Philippine Time) — enforces RPO <= 24 hours
+    - cron: '0 18 * * *'
   workflow_dispatch:
     inputs:
       run_restore_drill:
@@ -43,20 +43,33 @@ jobs:
             echo "FIREBASE_SERVICE_ACCOUNT_BASE64 repository secret is not configured yet."
             exit 1
           fi
-          node scripts/firestore-backup.js --keep 14
+          node scripts/firestore-backup.js --keep 30
 
-      - name: Verify Backup Integrity & Run Safe Isolated Restore Drill
-        if: ${{ github.event.inputs.run_restore_drill != 'false' }}
+      - name: Generate Offline Spreadsheet Scheduling Continuity Kit (.xlsx)
+        run: |
+          LATEST_BACKUP="$(cat backups/latest-backup-path.txt)"
+          node scripts/export-offline-continuity-kit.js "$LATEST_BACKUP"
+
+      - name: Run Weekly / Manual Safe Isolated Restoration Drill
+        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.run_restore_drill != 'false' || github.event_name == 'schedule' && endsWith(github.event.schedule, '*') }}
         env:
           FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID || 'pup-pq-scheduler-be242' }}
           FIREBASE_SERVICE_ACCOUNT_BASE64: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_BASE64 }}
         run: |
-          LATEST_BACKUP="$(cat backups/latest-backup-path.txt)"
-          node scripts/firestore-restore.js --test-restore "$LATEST_BACKUP"
+          DAY_OF_WEEK="$(date -u +%u)"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "$DAY_OF_WEEK" = "7" ]; then
+            LATEST_BACKUP="$(cat backups/latest-backup-path.txt)"
+            node scripts/firestore-restore.js --test-restore "$LATEST_BACKUP"
+          else
+            LATEST_BACKUP="$(cat backups/latest-backup-path.txt)"
+            node scripts/firestore-restore.js --verify "$LATEST_BACKUP"
+          fi
 
-      - name: Upload Private Backup Artifact (30-day Retention)
+      - name: Upload Separate Off-Site Private Backup & Continuity Kit Artifact (30-day Retention)
         uses: actions/upload-artifact@v4
         with:
-          name: firestore-backup-${{ github.run_id }}
-          path: backups/pup-pq-backup-*.json
+          name: firestore-bcdr-package-${{ github.run_id }}
+          path: |
+            backups/pup-pq-backup-*.json
+            backups/PUP_PQ_Offline_Continuity_Kit_*.xlsx
           retention-days: 30

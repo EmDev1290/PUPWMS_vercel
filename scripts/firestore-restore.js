@@ -36,7 +36,8 @@ function parseArgs(argv) {
         mode: null,
         file: null,
         confirm: false,
-        includeUsers: false
+        includeUsers: false,
+        collections: null
     };
     for (let i = 2; i < argv.length; i++) {
         const arg = argv[i];
@@ -49,6 +50,8 @@ function parseArgs(argv) {
             opts.confirm = true;
         } else if (arg === '--include-users') {
             opts.includeUsers = true;
+        } else if (arg === '--collections' && argv[i + 1]) {
+            opts.collections = argv[++i].split(',').map(s => s.trim()).filter(Boolean);
         } else if (!opts.file && !arg.startsWith('--')) {
             opts.file = arg;
         }
@@ -169,6 +172,15 @@ async function runIsolatedRestoreTest(db, verified) {
             status: 'success'
         });
 
+        // Update live BCDR restoration drill telemetry
+        await db.collection('settings').doc('bcdr_status').set({
+            lastDrillAt: new Date().toISOString(),
+            lastDrillId: drillId,
+            lastDrillStatus: 'PASSED',
+            lastDrillSamples: verifiedCount,
+            lastDrillBackupFile: path.basename(verified.resolved)
+        }, { merge: true }).catch(() => { });
+
         console.log(`  [PASS]   All ${verifiedCount} test-restored record(s) matched 100% on Firestore read-back.`);
     } finally {
         if (createdDocRefs.length > 0) {
@@ -180,10 +192,14 @@ async function runIsolatedRestoreTest(db, verified) {
     }
 }
 
-async function runLiveRestore(db, verified, includeUsers) {
-    const collectionsToRestore = includeUsers
-        ? [...CORE_RESTORABLE_COLLECTIONS, 'users']
-        : [...CORE_RESTORABLE_COLLECTIONS];
+async function runLiveRestore(db, verified, includeUsers, requestedCollections) {
+    const allowedSet = new Set(includeUsers ? [...CORE_RESTORABLE_COLLECTIONS, 'users'] : CORE_RESTORABLE_COLLECTIONS);
+    const collectionsToRestore = Array.isArray(requestedCollections) && requestedCollections.length > 0
+        ? requestedCollections.filter(c => allowedSet.has(c))
+        : Array.from(allowedSet);
+    if (collectionsToRestore.length === 0) {
+        throw new Error('No valid restorable collections selected.');
+    }
 
     console.log(`\nExecuting Production Firestore Recovery (${collectionsToRestore.join(', ')})...`);
     let restoredDocs = 0;
@@ -260,7 +276,7 @@ async function main() {
             console.error('❌ Refusing to overwrite live Firestore without --confirm flag.');
             process.exit(1);
         }
-        await runLiveRestore(db, verified, opts.includeUsers);
+        await runLiveRestore(db, verified, opts.includeUsers, opts.collections);
     }
 
     console.log('==============================================================\n');

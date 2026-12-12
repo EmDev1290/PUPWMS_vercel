@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * PUP PQ-Scheduler Automated Security & Firebase Configuration Audit Script
- * Phases 3–6 – Threat Modeling, Backend Enforcement, Database Security & SecOps
+ * Phases 3–7 – Threat Modeling, Backend Enforcement, DB Security, SecOps & BCDR
  *
  * Run via: node scripts/security-audit.js
  */
@@ -281,8 +281,33 @@ if (irPlaybook && (rules || '').includes('match /security_incidents/')) {
     fail('Missing docs/INCIDENT_RESPONSE_PLAYBOOK.md or security_incidents rule in firestore.rules');
 }
 
-// 9. Legacy / Unused Attack Surface Check
-console.log('\n9. Legacy / Residual Attack Surface Check');
+// 9. Phase 7 – Business Continuity, Backup & Disaster Recovery (BCDR)
+console.log('\n9. Phase 7 — Business Continuity, Backup & Disaster Recovery (BCDR)');
+const bcdrPlan = readRel('docs/BCDR_PLAN.md') || '';
+const offlineKitScript = readRel('scripts/export-offline-continuity-kit.js') || '';
+const dailyCronOk = (backupWorkflow || '').includes("cron: '0 18 * * *'");
+if (dailyCronOk && offlineKitScript.includes('buildContinuityWorkbook')) {
+    pass('Daily automated backup schedule (RPO <= 24h) and Offline Spreadsheet Continuity Kit generator configured');
+} else {
+    fail('Missing daily backup schedule or Offline Spreadsheet Continuity Kit generator');
+}
+
+const bcdrRoutesOk = /router\.get\s*\(\s*['"]\/database\/bcdr-status['"][^)]*requireAcademicHead/.test(apiRoutes)
+    && /router\.get\s*\(\s*['"]\/database\/offline-kit['"][^)]*requireAcademicHead/.test(apiRoutes);
+if (bcdrRoutesOk && apiCtrl.includes('requestedCollections') && (restoreScript || '').includes('--collections')) {
+    pass('BCDR status telemetry, Offline Continuity Kit endpoint, and selective collection recovery active');
+} else {
+    fail('Missing BCDR status/offline-kit API endpoints or selective collection recovery support');
+}
+
+if (bcdrPlan.includes('RTO') && bcdrPlan.includes('RPO') && bcdrPlan.includes('Restoration Priority Matrix') && bcdrPlan.includes('Temporary Spreadsheet-Based Scheduling Procedure')) {
+    pass('docs/BCDR_PLAN.md defines RTO/RPO targets, restoration priority tiers, and offline spreadsheet procedure');
+} else {
+    fail('docs/BCDR_PLAN.md missing required Phase 7 sections (RTO/RPO, priority matrix, or offline procedure)');
+}
+
+// 10. Legacy / Unused Attack Surface Check
+console.log('\n10. Legacy / Residual Attack Surface Check');
 const legacyPhp = readRel('Backend/api/faculty_analytics.php');
 if (legacyPhp) {
     warn('Legacy unauthenticated PHP file exists at Backend/api/faculty_analytics.php', 'Not deployed on Render/Firebase Hosting; do not expose on Apache/PHP servers');
