@@ -70,30 +70,40 @@ function checkRateLimit(bucketName, key) {
     const map = getBucketMap(bucketName);
     const entry = map.get(key);
     const now = Date.now();
-    if (!entry) return { locked: false, remainingSeconds: 0, attempts: 0 };
+    if (!entry) return { locked: false, remainingSeconds: 0, attempts: 0, strikes: 0 };
     if (entry.lockoutUntil && entry.lockoutUntil > now) {
         return {
             locked: true,
             remainingSeconds: Math.ceil((entry.lockoutUntil - now) / 1000),
-            attempts: entry.attempts || 0
+            attempts: entry.attempts || 0,
+            strikes: entry.strikes || 0
         };
     }
     if (entry.lockoutUntil && entry.lockoutUntil <= now) {
-        map.delete(key);
-        return { locked: false, remainingSeconds: 0, attempts: 0 };
+        // Keep strike counter for 30 minutes so repeat attackers get progressive lockout escalation
+        entry.attempts = 0;
+        entry.lockoutUntil = 0;
+        if (now - (entry.updatedAt || 0) > 30 * 60 * 1000) {
+            map.delete(key);
+            return { locked: false, remainingSeconds: 0, attempts: 0, strikes: 0 };
+        }
+        return { locked: false, remainingSeconds: 0, attempts: 0, strikes: entry.strikes || 0 };
     }
-    return { locked: false, remainingSeconds: 0, attempts: entry.attempts || 0 };
+    return { locked: false, remainingSeconds: 0, attempts: entry.attempts || 0, strikes: entry.strikes || 0 };
 }
 
 function recordRateLimitFailure(bucketName, key, maxAttempts = 5, lockDurationMs = 2 * 60 * 1000) {
     const map = getBucketMap(bucketName);
     const now = Date.now();
-    const existing = map.get(key) || { attempts: 0, lockoutUntil: 0, updatedAt: now };
+    const existing = map.get(key) || { attempts: 0, lockoutUntil: 0, strikes: 0, updatedAt: now };
     existing.attempts = (existing.attempts || 0) + 1;
     existing.updatedAt = now;
 
     if (existing.attempts >= maxAttempts) {
-        existing.lockoutUntil = now + lockDurationMs;
+        existing.strikes = (existing.strikes || 0) + 1;
+        // Progressive lockout escalation: 1st strike = 1x, 2nd = 2.5x, 3rd+ = 7.5x (e.g. 2m -> 5m -> 15m)
+        const multiplier = existing.strikes === 1 ? 1 : (existing.strikes === 2 ? 2.5 : 7.5);
+        existing.lockoutUntil = now + Math.round(lockDurationMs * multiplier);
     }
     map.set(key, existing);
 
@@ -109,6 +119,7 @@ function recordRateLimitFailure(bucketName, key, maxAttempts = 5, lockDurationMs
     return {
         locked: Boolean(existing.lockoutUntil && existing.lockoutUntil > now),
         attempts: existing.attempts,
+        strikes: existing.strikes || 0,
         maxAttempts,
         remainingAttempts: Math.max(0, maxAttempts - existing.attempts),
         remainingSeconds: existing.lockoutUntil ? Math.ceil((existing.lockoutUntil - now) / 1000) : 0

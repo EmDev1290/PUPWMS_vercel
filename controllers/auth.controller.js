@@ -12,9 +12,11 @@ const {
 
 const JWT_SECRET = process.env.JWT_SECRET || 'fallback_secret_for_development_only';
 const LOGIN_MAX_ATTEMPTS = 5;
-const LOGIN_LOCK_MS = 2 * 60 * 1000; // 2 minutes server-side lockout
+const LOGIN_LOCK_MS = 2 * 60 * 1000;       // Progressive: 2m -> 5m -> 15m per username+IP
+const IP_SPRAY_MAX_ATTEMPTS = 15;
+const IP_SPRAY_LOCK_MS = 10 * 60 * 1000;   // 10-minute global IP lockout against password spraying
 const RESET_MAX_ATTEMPTS = 5;
-const RESET_LOCK_MS = 5 * 60 * 1000; // 5 minutes server-side lockout
+const RESET_LOCK_MS = 5 * 60 * 1000;       // 5 minutes server-side lockout
 
 exports.login = async (req, res) => {
     try {
@@ -24,14 +26,32 @@ exports.login = async (req, res) => {
             return res.status(400).json({ error: 'Username and password are required' });
         }
 
-        const rateKey = `${username.toLowerCase()}::${getClientIp(req)}`;
+        const clientIp = getClientIp(req);
+        const ipLockState = checkRateLimit('login_ip_spray', clientIp);
+        if (ipLockState.locked) {
+            await logAuditEvent(req, {
+                action: 'LOGIN_SPRAY_BLOCKED',
+                category: 'Security',
+                target: username,
+                details: `Blocked repeated login attempt from locked IP ${clientIp} (${ipLockState.remainingSeconds}s remaining).`,
+                status: 'denied',
+                actorOverride: { username, displayName: username, role: 'Unauthenticated' }
+            });
+            return res.status(429).json({
+                error: `Too many failed login attempts from this network. Please wait ${ipLockState.remainingSeconds} second(s).`,
+                locked: true,
+                retryAfterSeconds: ipLockState.remainingSeconds
+            });
+        }
+
+        const rateKey = `${username.toLowerCase()}::${clientIp}`;
         const lockState = checkRateLimit('login', rateKey);
         if (lockState.locked) {
             await logAuditEvent(req, {
                 action: 'LOGIN_LOCKED',
                 category: 'Authentication',
                 target: username,
-                details: `Blocked login attempt during active lockout (${lockState.remainingSeconds}s remaining).`,
+                details: `Blocked login attempt during active lockout (strike #${lockState.strikes || 1}, ${lockState.remainingSeconds}s remaining).`,
                 status: 'denied',
                 actorOverride: { username, displayName: username, role: 'Unauthenticated' }
             });
@@ -69,16 +89,26 @@ exports.login = async (req, res) => {
 
         if (!user || !user.password_hash || !bcrypt.compareSync(password, user.password_hash)) {
             const failInfo = recordRateLimitFailure('login', rateKey, LOGIN_MAX_ATTEMPTS, LOGIN_LOCK_MS);
+            const ipFailInfo = recordRateLimitFailure('login_ip_spray', clientIp, IP_SPRAY_MAX_ATTEMPTS, IP_SPRAY_LOCK_MS);
             await logAuditEvent(req, {
-                action: failInfo.locked ? 'LOGIN_LOCKED' : 'LOGIN_FAILED',
-                category: 'Authentication',
+                action: ipFailInfo.locked ? 'LOGIN_SPRAY_BLOCKED' : (failInfo.locked ? 'LOGIN_LOCKED' : 'LOGIN_FAILED'),
+                category: ipFailInfo.locked ? 'Security' : 'Authentication',
                 target: username,
-                details: failInfo.locked
-                    ? `Account locked for ${failInfo.remainingSeconds}s after ${failInfo.attempts} failed attempts.`
-                    : `Invalid credentials (attempt ${failInfo.attempts}/${LOGIN_MAX_ATTEMPTS}).`,
+                details: ipFailInfo.locked
+                    ? `IP ${clientIp} locked for ${ipFailInfo.remainingSeconds}s after ${ipFailInfo.attempts} failed attempts across accounts.`
+                    : (failInfo.locked
+                        ? `Account locked (strike #${failInfo.strikes}) for ${failInfo.remainingSeconds}s after ${failInfo.attempts} failed attempts.`
+                        : `Invalid credentials (attempt ${failInfo.attempts}/${LOGIN_MAX_ATTEMPTS}).`),
                 status: 'failed',
                 actorOverride: { username, displayName: user?.display_name || username, role: user?.role || 'Unauthenticated' }
             });
+            if (ipFailInfo.locked) {
+                return res.status(429).json({
+                    error: `Too many failed login attempts from this network. Locked for ${ipFailInfo.remainingSeconds} second(s).`,
+                    locked: true,
+                    retryAfterSeconds: ipFailInfo.remainingSeconds
+                });
+            }
             if (failInfo.locked) {
                 return res.status(429).json({
                     error: `Too many failed login attempts. Login locked for ${failInfo.remainingSeconds} second(s).`,

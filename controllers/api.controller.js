@@ -36,10 +36,68 @@ const ALLOWED_SETTINGS_KEYS = new Set([
     'signatory_prepared_by',
     'signatory_noted_by',
     'forgot_password_enabled',
-    'forgot_password_require_approval'
+    'forgot_password_require_approval',
+    'schedule_locked'
 ]);
+const VALID_DAYS = new Set(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']);
 const isValidUsername = value => typeof value === 'string' && /^[a-zA-Z0-9._@-]{3,64}$/.test(value.trim());
 const isValidEmail = value => typeof value === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim()) && value.trim().length <= 255;
+
+function parseTimeToMinutesServer(t) {
+    const m = String(t || '').trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+    if (!m) return null;
+    let h = Number(m[1]);
+    const min = Number(m[2]);
+    const period = m[3].toUpperCase();
+    if (h < 1 || h > 12 || min < 0 || min > 59) return null;
+    if (period === 'PM' && h !== 12) h += 12;
+    if (period === 'AM' && h === 12) h = 0;
+    return h * 60 + min;
+}
+
+function parseTimeRangeServer(rangeStr) {
+    const parts = String(rangeStr || '').split(' - ');
+    if (parts.length !== 2) return null;
+    const start = parseTimeToMinutesServer(parts[0]);
+    let end = parseTimeToMinutesServer(parts[1]);
+    if (start === null || end === null) return null;
+    if (end === 0 && start > 0) end = 1440;
+    if (end <= start) return null;
+    return { start, end };
+}
+
+function normalizeSemesterKeyServer(sem) {
+    const s = String(sem || '1').trim().toLowerCase();
+    if (s === '1' || s.includes('1st') || s.includes('first')) return '1';
+    if (s === '2' || s.includes('2nd') || s.includes('second')) return '2';
+    if (s === '3' || s.includes('summer')) return '3';
+    return s;
+}
+
+async function isScheduleLockedServer() {
+    let locked = false;
+    if (knex.isMySqlAvailable() !== false) {
+        try {
+            const hasTable = await knex.schema.hasTable('settings');
+            if (hasTable) {
+                const row = await knex('settings').where({ key: 'schedule_locked' }).first();
+                if (row) locked = String(row.value) === 'true';
+            }
+        } catch (_) {
+            knex.setMySqlUnavailable();
+        }
+    }
+    if (!locked) {
+        try {
+            const { db } = require('../config/firestore');
+            const doc = await db.collection('settings').doc('general').get();
+            if (doc.exists) {
+                locked = String(doc.data()?.schedule_locked) === 'true';
+            }
+        } catch (_) { }
+    }
+    return locked;
+}
 
 const resolveProgramDoc = async (db, sanitizeDocId, programName) => {
     const trimmed = String(programName || '').trim();
@@ -990,9 +1048,23 @@ exports.updateRequestHistoryStatus = async (req, res) => {
     }
 };
 
-// 4. Loads
+// 4. Loads (Protected against Unauthorized Schedule Changes & Server-Side Conflicts)
 exports.createLoad = async (req, res) => {
     try {
+        // 4a. Block unauthorized schedule modification when Schedule Lock is active
+        if (!isAcademicHeadRole(req.user) && await isScheduleLockedServer()) {
+            await logAuditEvent(req, {
+                action: 'SCHEDULE_TAMPER_BLOCKED',
+                category: 'Security',
+                target: `${req.body?.prof || 'Unknown'} — ${req.body?.sub || 'Unknown'}`,
+                details: 'Blocked schedule modification by non-Head account while Schedule Lock is enabled.',
+                status: 'denied'
+            });
+            return res.status(403).json({
+                error: 'Schedules are currently locked by the Academic Head. Schedule modifications are disabled for Academic Aides.'
+            });
+        }
+
         const l = req.body;
         const componentType = l?.component_type || 'Lec';
         if (!l || !isValidId(l.id) || !isText(l.prof, 255) || !isText(l.sub, 255)
@@ -1000,10 +1072,16 @@ exports.createLoad = async (req, res) => {
             || !['Lec', 'Lab', 'Lec/Lab'].includes(componentType)
             || !isText(l.loadType, 100) || !isText(l.sec, 100)
             || !isText(l.room, 100) || !isText(l.building, 100)
-            || !isText(l.day, 50) || !isText(l.time, 100)
+            || !isText(l.day, 50) || !VALID_DAYS.has(l.day.trim())
+            || !isText(l.time, 100)
             || !isText(l.sy, 100) || !isText(l.program, 100)
             || !isValidSemester(l.semester || '1')) {
             return res.status(400).json({ error: 'Load fields are invalid or exceed their allowed limits' });
+        }
+
+        const targetRange = parseTimeRangeServer(l.time);
+        if (!targetRange) {
+            return res.status(400).json({ error: 'Schedule time range format is invalid (expected "HH:MM AM - HH:MM PM").' });
         }
 
         const mapped = {
@@ -1022,6 +1100,64 @@ exports.createLoad = async (req, res) => {
             program: l.program.trim(),
             semester: l.semester || '1'
         };
+
+        // 4b. Server-side Schedule Integrity: verify active faculty & no professor/room/section time overlap
+        try {
+            let existingTermLoads = [];
+            let facultyDocData = null;
+
+            if (knex.isMySqlAvailable() !== false) {
+                try {
+                    existingTermLoads = await knex('loads').where({ sy: mapped.sy, day: mapped.day });
+                    facultyDocData = await knex('faculty').where({ name: mapped.prof }).first();
+                } catch (_) {
+                    knex.setMySqlUnavailable();
+                }
+            }
+            if (existingTermLoads.length === 0) {
+                const { db } = require('../config/firestore');
+                const [loadsSnap, profSnap] = await Promise.all([
+                    db.collection('loads').where('sy', '==', mapped.sy).get().catch(() => ({ docs: [] })),
+                    db.collection('faculty').where('name', '==', mapped.prof).limit(1).get().catch(() => ({ docs: [] }))
+                ]);
+                existingTermLoads = loadsSnap.docs.map(d => d.data());
+                if (!profSnap.empty) facultyDocData = profSnap.docs[0].data();
+            }
+
+            if (facultyDocData && (facultyDocData.active === false || facultyDocData.active === 0 || facultyDocData.active === '0' || facultyDocData.active === 'false')) {
+                return res.status(400).json({ error: `Cannot assign load: ${mapped.prof} is currently Inactive.` });
+            }
+
+            const targetSemNorm = normalizeSemesterKeyServer(mapped.semester);
+            for (const other of existingTermLoads) {
+                if (!other || Number(other.id) === mapped.id) continue;
+                if (String(other.day || '').trim() !== mapped.day) continue;
+                if (normalizeSemesterKeyServer(other.semester) !== targetSemNorm) continue;
+                const otherRange = parseTimeRangeServer(other.time);
+                if (!otherRange) continue;
+                const overlaps = targetRange.start < otherRange.end && otherRange.start < targetRange.end;
+                if (!overlaps) continue;
+
+                if (String(other.prof || '').trim().toLowerCase() === mapped.prof.toLowerCase()) {
+                    return res.status(409).json({
+                        error: `Schedule conflict: Professor ${mapped.prof} is already teaching ${other.sub} (${other.sec}) on ${mapped.day} ${other.time}.`
+                    });
+                }
+                if (String(other.room || '').trim().toLowerCase() === mapped.room.toLowerCase()
+                    && String(other.building || '').trim().toLowerCase() === mapped.building.toLowerCase()) {
+                    return res.status(409).json({
+                        error: `Schedule conflict: Room ${mapped.building} - ${mapped.room} is already occupied by ${other.sec} (${other.prof}) on ${mapped.day} ${other.time}.`
+                    });
+                }
+                if (String(other.sec || '').trim().toLowerCase() === mapped.sec.toLowerCase()) {
+                    return res.status(409).json({
+                        error: `Schedule conflict: Section ${mapped.sec} already has ${other.sub} (${other.prof}) on ${mapped.day} ${other.time}.`
+                    });
+                }
+            }
+        } catch (integrityErr) {
+            console.warn('Server-side schedule conflict pre-check warning:', integrityErr.message);
+        }
 
         // 1. Try Knex (MySQL) if available
         if (knex.isMySqlAvailable() !== false) {
@@ -1103,10 +1239,35 @@ exports.createLoad = async (req, res) => {
 
 exports.deleteLoad = async (req, res) => {
     try {
+        if (!isAcademicHeadRole(req.user) && await isScheduleLockedServer()) {
+            await logAuditEvent(req, {
+                action: 'SCHEDULE_TAMPER_BLOCKED',
+                category: 'Security',
+                target: `Load #${req.params?.id || 'unknown'}`,
+                details: 'Blocked schedule deletion by non-Head account while Schedule Lock is enabled.',
+                status: 'denied'
+            });
+            return res.status(403).json({
+                error: 'Schedules are currently locked by the Academic Head. Schedule deletions are disabled for Academic Aides.'
+            });
+        }
+
         const { id } = req.params;
         if (!isValidId(id)) return res.status(400).json({ error: 'Invalid load ID' });
+
+        // Capture snapshot for Audit Trail traceability before removal
+        let deletedSnapshot = null;
+        try {
+            const { db } = require('../config/firestore');
+            const doc = await db.collection('loads').doc(String(id)).get();
+            if (doc.exists) deletedSnapshot = doc.data();
+        } catch (_) { }
+
         if (knex.isMySqlAvailable() !== false) {
             try {
+                if (!deletedSnapshot) {
+                    deletedSnapshot = await knex('loads').where({ id }).first();
+                }
                 await knex('loads').where({ id }).del();
             } catch (dbErr) {
                 knex.setMySqlUnavailable();
@@ -1121,11 +1282,18 @@ exports.deleteLoad = async (req, res) => {
             console.warn('Firestore delete load warning:', fsErr.message);
         }
 
+        const targetLabel = deletedSnapshot
+            ? `${deletedSnapshot.prof || 'Unknown'} — ${deletedSnapshot.sub || 'Unknown'} (${deletedSnapshot.sec || ''})`
+            : `Load #${id}`;
+        const detailText = deletedSnapshot
+            ? `Removed scheduled class load ID ${id} (${deletedSnapshot.day} ${deletedSnapshot.time}, ${deletedSnapshot.building} ${deletedSnapshot.room}).`
+            : `Removed scheduled class load ID ${id}.`;
+
         await logAuditEvent(req, {
             action: 'LOAD_DELETED',
             category: 'Scheduling',
-            target: `Load #${id}`,
-            details: `Removed scheduled class load ID ${id}.`
+            target: targetLabel,
+            details: detailText
         });
 
         res.json({ success: true });
@@ -2271,7 +2439,7 @@ exports.updateSettings = async (req, res) => {
         for (const [key, value] of Object.entries(rawSettings)) {
             if (!ALLOWED_SETTINGS_KEYS.has(key)) continue;
             const cleanVal = String(value ?? '').trim().slice(0, 200);
-            if (key === 'forgot_password_enabled' || key === 'forgot_password_require_approval') {
+            if (key === 'forgot_password_enabled' || key === 'forgot_password_require_approval' || key === 'schedule_locked') {
                 settings[key] = cleanVal === 'true' ? 'true' : 'false';
             } else {
                 settings[key] = cleanVal;

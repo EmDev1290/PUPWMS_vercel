@@ -2383,7 +2383,48 @@ function setPageAccessRestrictions() {
     if (approvalButton) {
         updateApprovalButtonState();
     }
+
+    // Enforce Schedule Lock UI state for Academic Aides when locked by Academic Head
+    const isScheduleLocked = String(window.systemSettings?.schedule_locked) === 'true';
+    const saveLoadBtn = document.getElementById('save-load-button');
+    const deleteLoadBtn = document.getElementById('delete-load-button');
+    if (saveLoadBtn && !isHead) {
+        saveLoadBtn.disabled = isScheduleLocked;
+        saveLoadBtn.classList.toggle('opacity-50', isScheduleLocked);
+        saveLoadBtn.classList.toggle('cursor-not-allowed', isScheduleLocked);
+        saveLoadBtn.title = isScheduleLocked ? 'Schedules are currently locked by the Academic Head.' : '';
+    }
+    if (deleteLoadBtn && !isHead) {
+        deleteLoadBtn.disabled = isScheduleLocked;
+        deleteLoadBtn.classList.toggle('opacity-50', isScheduleLocked);
+        deleteLoadBtn.classList.toggle('cursor-not-allowed', isScheduleLocked);
+    }
 }
+
+async function toggleScheduleLockSetting(locked) {
+    if (!isAcademicHeadUser()) {
+        return showBanner('Only the Academic Head can lock or unlock schedules.', 'error');
+    }
+    try {
+        await apiFetch('/api/settings', {
+            method: 'PATCH',
+            body: JSON.stringify({ schedule_locked: String(Boolean(locked)) })
+        });
+        window.systemSettings = { ...(window.systemSettings || {}), schedule_locked: String(Boolean(locked)) };
+        showBanner(
+            locked
+                ? 'Schedule Lock enabled: Academic Aides can no longer modify or delete schedules.'
+                : 'Schedule Lock disabled: Academic Aides may resume scheduling.',
+            locked ? 'info' : 'success',
+            5000
+        );
+    } catch (err) {
+        showBanner(err.message || 'Unable to update Schedule Lock setting.', 'error');
+        const toggle = document.getElementById('settings-schedule-lock-toggle');
+        if (toggle) toggle.checked = !locked;
+    }
+}
+window.toggleScheduleLockSetting = toggleScheduleLockSetting;
 
 function updateSidebarUser() {
     const userStr = sessionStorage.getItem('loggedInUser');
@@ -7736,6 +7777,16 @@ function openAccountSettingsMenuModal() {
             <button onclick="closeModal(); setTimeout(openAuditTrailModal, 150)" class="w-full text-left px-4 py-3 rounded-xl bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-sm font-medium text-slate-700 flex items-center gap-3 transition-all">
                 <i data-lucide="clipboard-list" class="w-4 h-4 text-slate-400"></i> Administrative Audit Trail
             </button>
+            <label class="w-full px-4 py-3 rounded-xl bg-amber-50/70 border border-amber-200 flex items-center justify-between gap-3 cursor-pointer">
+                <div class="flex items-start gap-3">
+                    <i data-lucide="lock" class="w-4 h-4 text-amber-700 mt-0.5 flex-shrink-0"></i>
+                    <div>
+                        <p class="text-sm font-semibold text-amber-950">Lock Schedules for Academic Aides</p>
+                        <p class="text-[11px] text-amber-800">Prevent unauthorized schedule edits or deletions by non-Head accounts.</p>
+                    </div>
+                </div>
+                <input id="settings-schedule-lock-toggle" type="checkbox" ${String(window.systemSettings?.schedule_locked) === 'true' ? 'checked' : ''} onchange="toggleScheduleLockSetting(this.checked)" class="w-4 h-4 accent-[#7f0000] rounded cursor-pointer flex-shrink-0" />
+            </label>
             ` : ''}
             <button onclick="closeModal(); setTimeout(openDataPrivacyNoticeModal, 150)" class="w-full text-left px-4 py-3 rounded-xl bg-emerald-50/60 border border-emerald-200 hover:border-emerald-300 hover:bg-emerald-50 text-sm font-medium text-emerald-900 flex items-center gap-3 transition-all">
                 <i data-lucide="shield-check" class="w-4 h-4 text-emerald-700"></i> Data Privacy Policy (RA 10173)
@@ -7749,6 +7800,15 @@ function openAccountSettingsMenuModal() {
     });
 
     if (isHead) {
+        apiFetch('/api/settings')
+            .then(settings => {
+                if (settings) {
+                    window.systemSettings = { ...(window.systemSettings || {}), ...settings };
+                    const lockToggle = document.getElementById('settings-schedule-lock-toggle');
+                    if (lockToggle) lockToggle.checked = String(settings.schedule_locked) === 'true';
+                }
+            })
+            .catch(() => { });
         apiFetch('/api/forgot-password-requests')
             .then(data => {
                 const badge = document.getElementById('settings-forgot-pw-badge');

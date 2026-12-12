@@ -210,6 +210,45 @@ app.get('/api/system-files', verifyToken, requireAcademicHead, (req, res) => {
     }
 });
 
+// Deep Spreadsheet Content & Magic-Byte Validator (Phase 3 Threat Mitigation)
+function validateUploadedSpreadsheet(filePath, originalName) {
+    try {
+        const stats = fs.statSync(filePath);
+        if (!stats.size || stats.size < 64) {
+            return { valid: false, error: 'Uploaded file is empty or corrupted.' };
+        }
+
+        // 1. Verify PKZIP magic bytes (both .xlsx OOXML and .ods OpenDocument are ZIP containers)
+        const fd = fs.openSync(filePath, 'r');
+        const headerBuf = Buffer.alloc(4);
+        fs.readSync(fd, headerBuf, 0, 4, 0);
+        fs.closeSync(fd);
+        const isPkZip = headerBuf[0] === 0x50 && headerBuf[1] === 0x4B && headerBuf[2] === 0x03 && headerBuf[3] === 0x04;
+        if (!isPkZip) {
+            return { valid: false, error: 'Invalid file signature. File content does not match a genuine .xlsx or .ods spreadsheet.' };
+        }
+
+        // 2. Reject embedded VBA macros (vbaProject.bin) disguised inside spreadsheet archives
+        const rawBuf = fs.readFileSync(filePath);
+        if (rawBuf.includes(Buffer.from('vbaProject.bin', 'utf8')) || rawBuf.includes(Buffer.from('xl/vbaProject', 'utf8'))) {
+            return { valid: false, error: 'Macro-enabled spreadsheets (VBA) are blocked by security policy. Please save as standard .xlsx without macros.' };
+        }
+
+        // 3. Structural workbook verification via SheetJS
+        const wb = xlsx.readFile(filePath, { bookSheets: true });
+        if (!wb || !Array.isArray(wb.SheetNames) || wb.SheetNames.length === 0) {
+            return { valid: false, error: 'Spreadsheet structure is invalid or contains no worksheets.' };
+        }
+        if (wb.SheetNames.length > 100) {
+            return { valid: false, error: 'Spreadsheet exceeds maximum allowed worksheet count (100).' };
+        }
+
+        return { valid: true, sheetCount: wb.SheetNames.length, sizeBytes: stats.size };
+    } catch (err) {
+        return { valid: false, error: `Spreadsheet validation failed: ${err.message || 'Corrupted or malformed file.'}` };
+    }
+}
+
 // 2. POST /api/upload-system-file: Upload/Replace Excel or ODS file (Academic Head only)
 app.post('/api/upload-system-file', heavyOpsRateLimiter, verifyToken, requireAcademicHead, (req, res, next) => {
     upload.single('file')(req, res, (err) => {
@@ -223,14 +262,29 @@ app.post('/api/upload-system-file', heavyOpsRateLimiter, verifyToken, requireAca
         if (!req.file) {
             return res.status(400).json({ error: 'No file uploaded' });
         }
+
+        const validation = validateUploadedSpreadsheet(req.file.path, req.file.originalname);
+        if (!validation.valid) {
+            // Immediately quarantine/remove rejected file from disk
+            try { if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path); } catch (_) { }
+            await logAuditEvent(req, {
+                action: 'FILE_UPLOAD_REJECTED',
+                category: 'Security',
+                target: req.file.originalname,
+                details: `Blocked invalid/suspicious upload: ${validation.error}`,
+                status: 'denied'
+            });
+            return res.status(400).json({ error: validation.error });
+        }
+
         await logAuditEvent(req, {
             action: 'FILE_UPLOADED',
             category: 'File Management',
-            target: req.file.originalname,
-            details: `Uploaded spreadsheet (${(req.file.size / 1024).toFixed(1)} KB) to System_content_info/.`,
+            target: req.file.filename || req.file.originalname,
+            details: `Validated & uploaded spreadsheet (${(req.file.size / 1024).toFixed(1)} KB, ${validation.sheetCount} sheet(s)) to System_content_info/.`,
             status: 'success'
         });
-        res.json({ success: true, filename: req.file.originalname });
+        res.json({ success: true, filename: req.file.filename || req.file.originalname, sheetCount: validation.sheetCount });
     } catch (err) {
         console.error('Upload system file error:', err);
         res.status(500).json({ error: err.message });

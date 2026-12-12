@@ -873,7 +873,7 @@
                     } catch (syncStateErr) {
                         console.warn('Post-scan state refresh warning:', syncStateErr);
                     }
-                    
+
                     showBanner(`Sync complete! Loaded: ${data.summary.faculty} Instructors, ${data.summary.rooms} Rooms, ${data.summary.subjects} Curriculum Subjects across ${data.summary.sections} Sections. Loads remain preserved for the loading process.`, 'success');
                 } else {
                     showBanner(data.error || 'Scan parsing failed', 'error');
