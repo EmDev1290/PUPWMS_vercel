@@ -152,6 +152,11 @@
                             <p id="upload-classification-hint" class="text-[11px] text-slate-400 mt-1.5 leading-snug">
                                 Choose what type of system record this spreadsheet contains before importing.
                             </p>
+                            <div id="upload-target-module-pill"
+                                class="hidden mt-2 inline-flex items-center gap-1.5 rounded-xl bg-slate-100 border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700">
+                                <i data-lucide="arrow-right-circle" class="w-3.5 h-3.5 text-[#7f0000]"></i>
+                                <span id="upload-target-module-text"></span>
+                            </div>
                         </div>
 
                         <div id="file-dropzone"
@@ -264,15 +269,16 @@
                                     <tr
                                         class="bg-slate-50 text-[10px] uppercase font-bold text-slate-400 tracking-wider">
                                         <th class="py-4 px-5">File Name</th>
-                                        <th class="py-4 px-4">Classification</th>
-                                        <th class="py-4 px-4 text-right">Size</th>
-                                        <th class="py-4 px-4">Last Modified</th>
-                                        <th class="py-4 px-4 text-center">Actions</th>
+                                        <th class="py-4 px-3">Classification</th>
+                                        <th class="py-4 px-3">Transmitted To (Module)</th>
+                                        <th class="py-4 px-3 text-right">Size</th>
+                                        <th class="py-4 px-3">Last Modified</th>
+                                        <th class="py-4 px-3 text-center">Actions</th>
                                     </tr>
                                 </thead>
                                 <tbody id="files-list-table-body" class="divide-y divide-slate-100 text-sm">
                                     <tr>
-                                        <td colspan="5" class="py-12 text-center text-slate-400">
+                                        <td colspan="6" class="py-12 text-center text-slate-400">
                                             <i data-lucide="loader"
                                                 class="w-6 h-6 animate-spin mx-auto mb-2 text-slate-300"></i>
                                             Loading spreadsheets...
@@ -534,19 +540,23 @@
             try {
                 return JSON.parse(rawText);
             } catch (_) {
-                throw new Error(`Server returned HTTP ${res.status} (${rawText ? rawText.slice(0, 120) : 'empty response'})`);
+                if (res.status === 404) {
+                    throw new Error('This backend endpoint is not live yet on Render. Please push the latest server.js to GitHub and wait 1–2 minutes for Render to finish deploying.');
+                }
+                const cleanSnippet = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
+                throw new Error(`Server returned HTTP ${res.status}${cleanSnippet ? ` (${cleanSnippet})` : ''}`);
             }
         }
 
         const FILE_CLASSIFICATION_OPTIONS = [
-            { value: 'course_curriculum', label: 'Course Curriculum', badgeClass: 'bg-indigo-50 text-indigo-800 border-indigo-200', hint: 'Updates Program Resources: subjects, Lec/Lab hours, credited units, and sections.' },
-            { value: 'faculty_profile', label: 'Faculty Profile', badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200', hint: 'Updates Faculty Profiles: instructors, degrees, PRC licenses, specializations, and programs.' },
-            { value: 'room', label: 'Rooms & Facilities', badgeClass: 'bg-amber-50 text-amber-800 border-amber-200', hint: 'Updates Room Management: campus buildings and available rooms.' },
-            { value: 'sections', label: 'Program Sections', badgeClass: 'bg-teal-50 text-teal-800 border-teal-200', hint: 'Updates Program Resources: active class sections grouped by degree program.' },
-            { value: 'faculty_workload', label: 'Faculty Workloads', badgeClass: 'bg-sky-50 text-sky-800 border-sky-200', hint: 'Stored in directory as a Faculty Workload reference/archive (live loads remain untouched).' },
-            { value: 'section_timetable', label: 'Section Timetables', badgeClass: 'bg-purple-50 text-purple-800 border-purple-200', hint: 'Stored in directory as a Section Timetable reference/archive (live loads remain untouched).' },
-            { value: 'room_schedule', label: 'Room Schedules', badgeClass: 'bg-orange-50 text-orange-800 border-orange-200', hint: 'Stored in directory as a Room Schedule reference/archive (live loads remain untouched).' },
-            { value: 'other', label: 'Other / Reference', badgeClass: 'bg-slate-100 text-slate-700 border-slate-200', hint: 'Stored in directory for archival download only; skipped during database synchronization.' }
+            { value: 'course_curriculum', label: 'Course Curriculum', targetModule: 'Program Resources', targetHref: 'program-resources.html', syncsDb: true, badgeClass: 'bg-indigo-50 text-indigo-800 border-indigo-200', hint: 'Updates Program Resources: subjects, Lec/Lab hours, credited units, and sections.' },
+            { value: 'faculty_profile', label: 'Faculty Profile', targetModule: 'Faculty Profile & Status', targetHref: 'faculty-profile.html', syncsDb: true, badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200', hint: 'Updates Faculty Profiles: instructors, degrees, PRC licenses, specializations, and programs.' },
+            { value: 'room', label: 'Rooms & Facilities', targetModule: 'Room Management', targetHref: 'room-management.html', syncsDb: true, badgeClass: 'bg-amber-50 text-amber-800 border-amber-200', hint: 'Updates Room Management: campus buildings and available rooms.' },
+            { value: 'sections', label: 'Program Sections', targetModule: 'Program Resources (Sections)', targetHref: 'program-resources.html', syncsDb: true, badgeClass: 'bg-teal-50 text-teal-800 border-teal-200', hint: 'Updates Program Resources: active class sections grouped by degree program.' },
+            { value: 'faculty_workload', label: 'Faculty Workloads', targetModule: 'Faculty Workloads (Archive)', targetHref: 'faculty-workloads.html', syncsDb: false, badgeClass: 'bg-sky-50 text-sky-800 border-sky-200', hint: 'Stored in directory as a Faculty Workload reference/archive (live loads remain untouched).' },
+            { value: 'section_timetable', label: 'Section Timetables', targetModule: 'Section Timetables (Archive)', targetHref: 'section-timetables.html', syncsDb: false, badgeClass: 'bg-purple-50 text-purple-800 border-purple-200', hint: 'Stored in directory as a Section Timetable reference/archive (live loads remain untouched).' },
+            { value: 'room_schedule', label: 'Room Schedules', targetModule: 'Room Schedules (Archive)', targetHref: 'room-schedules.html', syncsDb: false, badgeClass: 'bg-orange-50 text-orange-800 border-orange-200', hint: 'Stored in directory as a Room Schedule reference/archive (live loads remain untouched).' },
+            { value: 'other', label: 'Other / Reference', targetModule: 'File Management (Archive)', targetHref: 'file-management.html', syncsDb: false, badgeClass: 'bg-slate-100 text-slate-700 border-slate-200', hint: 'Stored in directory for archival download only; skipped during database synchronization.' }
         ];
         window._stagedUploadFile = null;
 
@@ -569,16 +579,90 @@
         function handleUploadClassificationChange() {
             const select = document.getElementById('upload-file-classification');
             const hint = document.getElementById('upload-classification-hint');
+            const targetPill = document.getElementById('upload-target-module-pill');
+            const targetText = document.getElementById('upload-target-module-text');
             if (!select || !hint) return;
             const val = select.value;
             if (!val) {
                 hint.textContent = 'Choose what type of system record this spreadsheet contains before importing.';
                 hint.className = 'text-[11px] text-slate-400 mt-1.5 leading-snug';
+                if (targetPill) targetPill.classList.add('hidden');
                 return;
             }
             const meta = getClassificationMeta(val);
             hint.textContent = meta.hint;
             hint.className = 'text-[11px] text-slate-600 font-medium mt-1.5 leading-snug';
+            if (targetPill && targetText) {
+                targetText.textContent = meta.syncsDb
+                    ? `Transmits to: ${meta.targetModule}`
+                    : `Stored for: ${meta.targetModule}`;
+                targetPill.classList.remove('hidden');
+                if (typeof lucide !== 'undefined') lucide.createIcons();
+            }
+        }
+
+        function renderTransmissionCell(file, meta) {
+            const targetModule = file.targetModule || meta.targetModule;
+            const targetHref = file.targetHref || meta.targetHref || '#';
+            const status = file.transmissionStatus || (meta.syncsDb ? 'pending' : 'archived');
+            const summary = file.transmittedSummary || (meta.syncsDb ? 'Click Scan & Sync to transmit' : 'Reference / Archive only');
+            const safeModule = typeof escapeHtml === 'function' ? escapeHtml(targetModule) : targetModule;
+            const safeSummary = typeof escapeHtml === 'function' ? escapeHtml(summary) : summary;
+            const timeLabel = file.transmittedAt ? new Date(file.transmittedAt).toLocaleString() : '';
+
+            if (status === 'transmitted') {
+                return `
+                    <div class="space-y-1">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <span class="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                <i data-lucide="check-circle-2" class="w-3 h-3"></i> Transmitted
+                            </span>
+                            <a href="${targetHref}" class="text-[11px] font-bold text-[#7f0000] hover:underline">${safeModule}</a>
+                        </div>
+                        <p class="text-[10px] text-slate-500 leading-tight">${safeSummary}${timeLabel ? ` · ${timeLabel}` : ''}</p>
+                    </div>
+                `;
+            }
+
+            if (status === 'no_records') {
+                return `
+                    <div class="space-y-1">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <span class="inline-flex items-center gap-1 rounded-full bg-rose-50 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                                <i data-lucide="alert-triangle" class="w-3 h-3"></i> No Matches
+                            </span>
+                            <a href="${targetHref}" class="text-[11px] font-semibold text-slate-700 hover:underline">${safeModule}</a>
+                        </div>
+                        <p class="text-[10px] text-rose-600 leading-tight">${safeSummary}</p>
+                    </div>
+                `;
+            }
+
+            if (status === 'archived' || !meta.syncsDb) {
+                return `
+                    <div class="space-y-1">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <span class="inline-flex items-center gap-1 rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                                <i data-lucide="archive" class="w-3 h-3"></i> Archive
+                            </span>
+                            <a href="${targetHref}" class="text-[11px] font-semibold text-slate-700 hover:underline">${safeModule}</a>
+                        </div>
+                        <p class="text-[10px] text-slate-400 leading-tight">${safeSummary}</p>
+                    </div>
+                `;
+            }
+
+            return `
+                <div class="space-y-1">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                        <span class="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                            <i data-lucide="clock" class="w-3 h-3"></i> Pending Sync
+                        </span>
+                        <a href="${targetHref}" class="text-[11px] font-bold text-slate-800 hover:underline">${safeModule}</a>
+                    </div>
+                    <p class="text-[10px] text-slate-400 leading-tight">${safeSummary}</p>
+                </div>
+            `;
         }
 
         function renderFilesDirectoryTable() {
@@ -588,9 +672,10 @@
             if (!tbody) return;
 
             const allFiles = Array.isArray(window._cachedSystemFiles) ? window._cachedSystemFiles : [];
+            const resolveRowClass = f => f.classification || suggestClassificationFromFilename(f.name) || 'course_curriculum';
             const filtered = filterVal === 'all'
                 ? allFiles
-                : allFiles.filter(f => (f.classification || 'course_curriculum') === filterVal);
+                : allFiles.filter(f => resolveRowClass(f) === filterVal);
 
             if (badge) {
                 badge.textContent = filterVal === 'all'
@@ -601,7 +686,7 @@
             if (filtered.length === 0) {
                 tbody.innerHTML = `
                     <tr>
-                        <td colspan="5" class="py-12 text-center text-slate-400">
+                        <td colspan="6" class="py-12 text-center text-slate-400">
                             <i data-lucide="inbox" class="w-8 h-8 mx-auto mb-2 text-slate-300"></i>
                             ${allFiles.length === 0 ? 'No spreadsheets found in folder' : 'No spreadsheets match the selected classification filter'}
                         </td>
@@ -615,26 +700,29 @@
                 const date = new Date(file.mtime).toLocaleString();
                 const sizeKb = (file.size / 1024).toFixed(1) + ' KB';
                 const safeName = typeof escapeHtml === 'function' ? escapeHtml(file.name) : file.name;
-                const currentClass = file.classification || 'course_curriculum';
+                const currentClass = resolveRowClass(file);
                 const meta = getClassificationMeta(currentClass);
                 return `
-                    <tr class="hover:bg-slate-50/50">
-                        <td class="py-3.5 px-5 font-semibold text-slate-700">
-                            <div class="flex items-center gap-2">
-                                <i data-lucide="file-spreadsheet" class="w-4 h-4 text-emerald-600 flex-shrink-0"></i>
-                                <span class="break-all">${safeName}</span>
+                    <tr class="hover:bg-slate-50/50 align-top">
+                        <td class="py-3.5 px-5 font-semibold text-slate-700 max-w-[210px]">
+                            <div class="flex items-start gap-2">
+                                <i data-lucide="file-spreadsheet" class="w-4 h-4 text-emerald-600 flex-shrink-0 mt-0.5"></i>
+                                <span class="break-words text-xs leading-snug">${safeName}</span>
                             </div>
                         </td>
-                        <td class="py-3.5 px-4">
+                        <td class="py-3.5 px-3">
                             <select data-classify-file="${safeName}"
-                                class="rounded-lg border px-2.5 py-1 text-[11px] font-bold outline-none cursor-pointer transition ${meta.badgeClass}"
+                                class="rounded-lg border px-2 py-1 text-[11px] font-bold outline-none cursor-pointer transition ${meta.badgeClass}"
                                 title="Change file classification">
                                 ${FILE_CLASSIFICATION_OPTIONS.map(opt => `<option value="${opt.value}" ${opt.value === currentClass ? 'selected' : ''}>${opt.label}</option>`).join('')}
                             </select>
                         </td>
-                        <td class="py-3.5 px-4 text-right font-medium text-slate-600 whitespace-nowrap">${sizeKb}</td>
-                        <td class="py-3.5 px-4 text-slate-500 text-xs whitespace-nowrap">${date}</td>
-                        <td class="py-3.5 px-4 text-center whitespace-nowrap">
+                        <td class="py-3.5 px-3 min-w-[185px]">
+                            ${renderTransmissionCell(file, meta)}
+                        </td>
+                        <td class="py-3.5 px-3 text-right font-medium text-slate-600 text-xs whitespace-nowrap">${sizeKb}</td>
+                        <td class="py-3.5 px-3 text-slate-500 text-[11px] whitespace-nowrap">${date}</td>
+                        <td class="py-3.5 px-3 text-center whitespace-nowrap">
                             <div class="inline-flex items-center justify-center gap-1">
                                 <button type="button" data-download-file="${safeName}" class="text-blue-600 hover:text-blue-800 hover:bg-blue-50 p-1.5 rounded-lg transition-all" title="Download Imported (Old) File">
                                     <i data-lucide="download" class="w-4 h-4"></i>
@@ -674,11 +762,22 @@
                     if (target) {
                         target.classification = data.classification;
                         target.classificationLabel = data.classificationLabel;
+                        target.targetModule = data.targetModule;
+                        target.targetHref = data.targetHref;
+                        target.transmissionStatus = data.transmissionStatus;
+                        target.transmitted = false;
+                        target.transmittedAt = '';
+                        target.transmittedSummary = data.transmittedSummary;
                         target.syncsDb = data.syncsDb;
                         target.inferred = false;
                     }
                     renderFilesDirectoryTable();
-                    showBanner(`Updated "${filename}" classification to "${data.classificationLabel}". Click "Scan and Sync Database" to apply changes.`, 'success');
+                    showBanner(
+                        data.syncsDb
+                            ? `Updated "${filename}" to [${data.classificationLabel}] -> ${data.targetModule}. Click "Scan and Sync Database" to transmit.`
+                            : `Updated "${filename}" to [${data.classificationLabel}] (${data.targetModule}).`,
+                        'success'
+                    );
                 } else {
                     showBanner(data.error || 'Could not update classification', 'error');
                     await loadFilesList();
@@ -711,7 +810,7 @@
                 console.error(err);
                 tbody.innerHTML = `
                     <tr>
-                        <td colspan="5" class="py-12 text-center text-red-500">
+                        <td colspan="6" class="py-12 text-center text-red-500">
                             <i data-lucide="alert-circle" class="w-8 h-8 mx-auto mb-2 text-red-400"></i>
                             Failed to load files from server. Please check backend connectivity and try again.
                         </td>
@@ -1098,11 +1197,12 @@
                     localStorage.setItem('last_database_sync', timeStr);
                     document.getElementById('last-sync-time').textContent = timeStr;
 
-                    // Refresh live client-side state & cache from updated database
+                    // Refresh live client-side state, cache & file transmission badges from updated database
                     try {
                         if (typeof loadSavedState === 'function') await loadSavedState();
                         if (typeof persistState === 'function') await persistState();
                         populateExportNewControls();
+                        await loadFilesList();
                     } catch (syncStateErr) {
                         console.warn('Post-scan state refresh warning:', syncStateErr);
                     }
