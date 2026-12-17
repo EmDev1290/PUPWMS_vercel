@@ -165,7 +165,8 @@
                             <i data-lucide="file-spreadsheet" class="w-9 h-9 text-slate-400 mx-auto mb-2.5"></i>
                             <p class="text-sm font-semibold text-slate-700">Drag &amp; drop spreadsheet here</p>
                             <p class="text-xs text-slate-400 mt-1">or click to browse from device</p>
-                            <p class="text-[10px] text-slate-400 mt-2.5 font-semibold uppercase">Supports .xlsx &amp; .ods
+                            <p class="text-[10px] text-slate-400 mt-2.5 font-semibold uppercase">Supports .xlsx &amp;
+                                .ods
                                 formats</p>
                         </div>
 
@@ -176,7 +177,8 @@
                                 <div class="min-w-0">
                                     <p class="text-[10px] font-bold uppercase tracking-wider text-red-700">Selected File
                                         Ready to Import</p>
-                                    <p id="staged-file-name" class="text-xs font-bold text-slate-900 truncate mt-0.5"></p>
+                                    <p id="staged-file-name" class="text-xs font-bold text-slate-900 truncate mt-0.5">
+                                    </p>
                                     <p id="staged-file-meta" class="text-[11px] text-slate-500"></p>
                                 </div>
                                 <button type="button" onclick="clearStagedUpload()"
@@ -1085,7 +1087,7 @@
                 showBanner('Please select a File Classification before uploading.', 'error');
                 if (classSelect) {
                     classSelect.focus();
-                    classSelect.classList.add('border-red-500', 'ring-2', 'ring-red-200');
+              Select.classList.add('border-red-500', 'ring-2', 'ring-red-200');
                     setTimeout(() => classSelect.classList.remove('border-red-500', 'ring-2', 'ring-red-200'), 2000);
                 }
                 return;
