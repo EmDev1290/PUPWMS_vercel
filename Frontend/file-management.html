@@ -126,18 +126,65 @@
                 <div class="space-y-8 lg:col-span-1">
 
                     <!-- File Drag & Drop Upload Card -->
-                    <div class="bg-white p-6 rounded-3xl shadow-sm border border-gray-100">
-                        <h3 class="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
+                    <div class="bg-white p-6 rounded-3xl shadow-sm border border-gray-100 space-y-4">
+                        <h3 class="text-lg font-bold text-slate-800 flex items-center gap-2">
                             <i data-lucide="upload-cloud" class="w-5 h-5 text-red-600"></i>Upload File
                         </h3>
+
+                        <!-- File Classification Selector -->
+                        <div>
+                            <label for="upload-file-classification"
+                                class="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">
+                                File Classification <span class="text-red-600">*</span>
+                            </label>
+                            <select id="upload-file-classification" onchange="handleUploadClassificationChange()"
+                                class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-[#7f0000]/20 focus:border-[#7f0000] transition">
+                                <option value="">-- Select File Classification --</option>
+                                <option value="course_curriculum">Course Curriculum &amp; Offerings</option>
+                                <option value="faculty_profile">Faculty Profile</option>
+                                <option value="room">Rooms &amp; Facilities</option>
+                                <option value="sections">Program Sections</option>
+                                <option value="faculty_workload">Faculty Workloads (Archive / Reference)</option>
+                                <option value="section_timetable">Section Timetables (Archive / Reference)</option>
+                                <option value="room_schedule">Room Schedules (Archive / Reference)</option>
+                                <option value="other">Other / General Reference</option>
+                            </select>
+                            <p id="upload-classification-hint" class="text-[11px] text-slate-400 mt-1.5 leading-snug">
+                                Choose what type of system record this spreadsheet contains before importing.
+                            </p>
+                        </div>
+
                         <div id="file-dropzone"
-                            class="border-2 border-dashed border-slate-200 rounded-2xl p-6 text-center cursor-pointer hover:border-red-400 hover:bg-red-50/10 transition-all">
+                            class="border-2 border-dashed border-slate-200 rounded-2xl p-5 text-center cursor-pointer hover:border-red-400 hover:bg-red-50/10 transition-all">
                             <input type="file" id="file-input" class="hidden" accept=".xlsx,.ods" />
-                            <i data-lucide="file-spreadsheet" class="w-10 h-10 text-slate-400 mx-auto mb-3"></i>
-                            <p class="text-sm font-semibold text-slate-700">Drag & drop files here</p>
+                            <i data-lucide="file-spreadsheet" class="w-9 h-9 text-slate-400 mx-auto mb-2.5"></i>
+                            <p class="text-sm font-semibold text-slate-700">Drag &amp; drop spreadsheet here</p>
                             <p class="text-xs text-slate-400 mt-1">or click to browse from device</p>
-                            <p class="text-[10px] text-slate-400 mt-3 font-semibold uppercase">Supports .xlsx & .ods
+                            <p class="text-[10px] text-slate-400 mt-2.5 font-semibold uppercase">Supports .xlsx &amp; .ods
                                 formats</p>
+                        </div>
+
+                        <!-- Staged File Preview & Confirm Upload Button -->
+                        <div id="staged-upload-box"
+                            class="hidden rounded-2xl border border-red-200 bg-red-50/50 p-3.5 space-y-3">
+                            <div class="flex items-start justify-between gap-2">
+                                <div class="min-w-0">
+                                    <p class="text-[10px] font-bold uppercase tracking-wider text-red-700">Selected File
+                                        Ready to Import</p>
+                                    <p id="staged-file-name" class="text-xs font-bold text-slate-900 truncate mt-0.5"></p>
+                                    <p id="staged-file-meta" class="text-[11px] text-slate-500"></p>
+                                </div>
+                                <button type="button" onclick="clearStagedUpload()"
+                                    class="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-white transition"
+                                    title="Remove selected file">
+                                    <i data-lucide="x" class="w-4 h-4"></i>
+                                </button>
+                            </div>
+                            <button id="btn-confirm-upload" type="button" onclick="confirmUploadStagedFile()"
+                                class="w-full py-2.5 px-4 rounded-xl bg-[#7f0000] hover:bg-[#660000] text-white text-xs font-bold shadow-sm transition flex items-center justify-center gap-2">
+                                <i data-lucide="upload" class="w-4 h-4"></i>
+                                <span id="btn-confirm-upload-label">Upload &amp; Import File</span>
+                            </button>
                         </div>
                     </div>
 
@@ -187,7 +234,19 @@
                                 <p class="text-xs text-slate-400 mt-0.5">Download any original imported spreadsheet or
                                     export all imported files at once.</p>
                             </div>
-                            <div class="flex items-center gap-2">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <select id="directory-classification-filter" onchange="renderFilesDirectoryTable()"
+                                    class="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 outline-none focus:ring-2 focus:ring-[#7f0000]/20">
+                                    <option value="all">All Classifications</option>
+                                    <option value="course_curriculum">Course Curriculum</option>
+                                    <option value="faculty_profile">Faculty Profile</option>
+                                    <option value="room">Rooms &amp; Facilities</option>
+                                    <option value="sections">Program Sections</option>
+                                    <option value="faculty_workload">Faculty Workloads</option>
+                                    <option value="section_timetable">Section Timetables</option>
+                                    <option value="room_schedule">Room Schedules</option>
+                                    <option value="other">Other / Reference</option>
+                                </select>
                                 <span id="files-count-badge"
                                     class="bg-slate-100 text-slate-600 text-xs font-semibold px-2.5 py-1 rounded-full">0
                                     Files</span>
@@ -204,15 +263,16 @@
                                 <thead>
                                     <tr
                                         class="bg-slate-50 text-[10px] uppercase font-bold text-slate-400 tracking-wider">
-                                        <th class="py-4 px-6">File Name</th>
-                                        <th class="py-4 px-6 text-right">Size</th>
-                                        <th class="py-4 px-6">Last Modified</th>
-                                        <th class="py-4 px-6 text-center">Actions</th>
+                                        <th class="py-4 px-5">File Name</th>
+                                        <th class="py-4 px-4">Classification</th>
+                                        <th class="py-4 px-4 text-right">Size</th>
+                                        <th class="py-4 px-4">Last Modified</th>
+                                        <th class="py-4 px-4 text-center">Actions</th>
                                     </tr>
                                 </thead>
                                 <tbody id="files-list-table-body" class="divide-y divide-slate-100 text-sm">
                                     <tr>
-                                        <td colspan="4" class="py-12 text-center text-slate-400">
+                                        <td colspan="5" class="py-12 text-center text-slate-400">
                                             <i data-lucide="loader"
                                                 class="w-6 h-6 animate-spin mx-auto mb-2 text-slate-300"></i>
                                             Loading spreadsheets...
@@ -478,10 +538,161 @@
             }
         }
 
+        const FILE_CLASSIFICATION_OPTIONS = [
+            { value: 'course_curriculum', label: 'Course Curriculum', badgeClass: 'bg-indigo-50 text-indigo-800 border-indigo-200', hint: 'Updates Program Resources: subjects, Lec/Lab hours, credited units, and sections.' },
+            { value: 'faculty_profile', label: 'Faculty Profile', badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200', hint: 'Updates Faculty Profiles: instructors, degrees, PRC licenses, specializations, and programs.' },
+            { value: 'room', label: 'Rooms & Facilities', badgeClass: 'bg-amber-50 text-amber-800 border-amber-200', hint: 'Updates Room Management: campus buildings and available rooms.' },
+            { value: 'sections', label: 'Program Sections', badgeClass: 'bg-teal-50 text-teal-800 border-teal-200', hint: 'Updates Program Resources: active class sections grouped by degree program.' },
+            { value: 'faculty_workload', label: 'Faculty Workloads', badgeClass: 'bg-sky-50 text-sky-800 border-sky-200', hint: 'Stored in directory as a Faculty Workload reference/archive (live loads remain untouched).' },
+            { value: 'section_timetable', label: 'Section Timetables', badgeClass: 'bg-purple-50 text-purple-800 border-purple-200', hint: 'Stored in directory as a Section Timetable reference/archive (live loads remain untouched).' },
+            { value: 'room_schedule', label: 'Room Schedules', badgeClass: 'bg-orange-50 text-orange-800 border-orange-200', hint: 'Stored in directory as a Room Schedule reference/archive (live loads remain untouched).' },
+            { value: 'other', label: 'Other / Reference', badgeClass: 'bg-slate-100 text-slate-700 border-slate-200', hint: 'Stored in directory for archival download only; skipped during database synchronization.' }
+        ];
+        window._stagedUploadFile = null;
+
+        function getClassificationMeta(value) {
+            return FILE_CLASSIFICATION_OPTIONS.find(opt => opt.value === value) || FILE_CLASSIFICATION_OPTIONS[0];
+        }
+
+        function suggestClassificationFromFilename(filename) {
+            const upper = String(filename || '').toUpperCase();
+            if (upper.includes('ROOM-SCHEDULE') || upper.includes('ROOM_SCHEDULE') || upper.includes('ROOM SCHEDULE')) return 'room_schedule';
+            if (upper.includes('ROOM-ASSIGNED') || upper.includes('ROOM_ASSIGNED') || upper.includes('ROOM')) return 'room';
+            if (upper.includes('WORKLOAD')) return 'faculty_workload';
+            if (upper.includes('TIMETABLE')) return 'section_timetable';
+            if (upper.includes('FACULTY')) return 'faculty_profile';
+            if (upper.includes('SECTION') && !upper.includes('CURRICULUM') && !upper.includes('OFFERING')) return 'sections';
+            if (upper.includes('CURRICULUM') || upper.includes('OFFERING') || upper.includes('SUBJECT') || upper.includes('COURSE')) return 'course_curriculum';
+            return '';
+        }
+
+        function handleUploadClassificationChange() {
+            const select = document.getElementById('upload-file-classification');
+            const hint = document.getElementById('upload-classification-hint');
+            if (!select || !hint) return;
+            const val = select.value;
+            if (!val) {
+                hint.textContent = 'Choose what type of system record this spreadsheet contains before importing.';
+                hint.className = 'text-[11px] text-slate-400 mt-1.5 leading-snug';
+                return;
+            }
+            const meta = getClassificationMeta(val);
+            hint.textContent = meta.hint;
+            hint.className = 'text-[11px] text-slate-600 font-medium mt-1.5 leading-snug';
+        }
+
+        function renderFilesDirectoryTable() {
+            const tbody = document.getElementById('files-list-table-body');
+            const badge = document.getElementById('files-count-badge');
+            const filterVal = document.getElementById('directory-classification-filter')?.value || 'all';
+            if (!tbody) return;
+
+            const allFiles = Array.isArray(window._cachedSystemFiles) ? window._cachedSystemFiles : [];
+            const filtered = filterVal === 'all'
+                ? allFiles
+                : allFiles.filter(f => (f.classification || 'course_curriculum') === filterVal);
+
+            if (badge) {
+                badge.textContent = filterVal === 'all'
+                    ? `${allFiles.length} Files`
+                    : `${filtered.length} of ${allFiles.length} Files`;
+            }
+
+            if (filtered.length === 0) {
+                tbody.innerHTML = `
+                    <tr>
+                        <td colspan="5" class="py-12 text-center text-slate-400">
+                            <i data-lucide="inbox" class="w-8 h-8 mx-auto mb-2 text-slate-300"></i>
+                            ${allFiles.length === 0 ? 'No spreadsheets found in folder' : 'No spreadsheets match the selected classification filter'}
+                        </td>
+                    </tr>
+                `;
+                if (typeof lucide !== 'undefined') lucide.createIcons();
+                return;
+            }
+
+            tbody.innerHTML = filtered.map(file => {
+                const date = new Date(file.mtime).toLocaleString();
+                const sizeKb = (file.size / 1024).toFixed(1) + ' KB';
+                const safeName = typeof escapeHtml === 'function' ? escapeHtml(file.name) : file.name;
+                const currentClass = file.classification || 'course_curriculum';
+                const meta = getClassificationMeta(currentClass);
+                return `
+                    <tr class="hover:bg-slate-50/50">
+                        <td class="py-3.5 px-5 font-semibold text-slate-700">
+                            <div class="flex items-center gap-2">
+                                <i data-lucide="file-spreadsheet" class="w-4 h-4 text-emerald-600 flex-shrink-0"></i>
+                                <span class="break-all">${safeName}</span>
+                            </div>
+                        </td>
+                        <td class="py-3.5 px-4">
+                            <select data-classify-file="${safeName}"
+                                class="rounded-lg border px-2.5 py-1 text-[11px] font-bold outline-none cursor-pointer transition ${meta.badgeClass}"
+                                title="Change file classification">
+                                ${FILE_CLASSIFICATION_OPTIONS.map(opt => `<option value="${opt.value}" ${opt.value === currentClass ? 'selected' : ''}>${opt.label}</option>`).join('')}
+                            </select>
+                        </td>
+                        <td class="py-3.5 px-4 text-right font-medium text-slate-600 whitespace-nowrap">${sizeKb}</td>
+                        <td class="py-3.5 px-4 text-slate-500 text-xs whitespace-nowrap">${date}</td>
+                        <td class="py-3.5 px-4 text-center whitespace-nowrap">
+                            <div class="inline-flex items-center justify-center gap-1">
+                                <button type="button" data-download-file="${safeName}" class="text-blue-600 hover:text-blue-800 hover:bg-blue-50 p-1.5 rounded-lg transition-all" title="Download Imported (Old) File">
+                                    <i data-lucide="download" class="w-4 h-4"></i>
+                                </button>
+                                <button type="button" data-delete-file="${safeName}" class="text-red-500 hover:text-red-700 hover:bg-red-50 p-1.5 rounded-lg transition-all" title="Delete File">
+                                    <i data-lucide="trash-2" class="w-4 h-4"></i>
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+
+            tbody.querySelectorAll('[data-classify-file]').forEach(sel => {
+                sel.addEventListener('change', () => updateFileClassification(sel.getAttribute('data-classify-file'), sel.value));
+            });
+            tbody.querySelectorAll('[data-download-file]').forEach(btn => {
+                btn.addEventListener('click', () => downloadOldFile(btn.getAttribute('data-download-file')));
+            });
+            tbody.querySelectorAll('[data-delete-file]').forEach(btn => {
+                btn.addEventListener('click', () => deleteFile(btn.getAttribute('data-delete-file')));
+            });
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+        }
+
+        async function updateFileClassification(filename, classification) {
+            if (!filename || !classification) return;
+            try {
+                const res = await fetch('/api/system-files/classification', {
+                    method: 'PATCH',
+                    headers: getFileApiHeaders(true),
+                    body: JSON.stringify({ filename, classification })
+                });
+                const data = await parseApiJson(res);
+                if (res.ok && data.success) {
+                    const target = (window._cachedSystemFiles || []).find(f => f.name === filename);
+                    if (target) {
+                        target.classification = data.classification;
+                        target.classificationLabel = data.classificationLabel;
+                        target.syncsDb = data.syncsDb;
+                        target.inferred = false;
+                    }
+                    renderFilesDirectoryTable();
+                    showBanner(`Updated "${filename}" classification to "${data.classificationLabel}". Click "Scan and Sync Database" to apply changes.`, 'success');
+                } else {
+                    showBanner(data.error || 'Could not update classification', 'error');
+                    await loadFilesList();
+                }
+            } catch (err) {
+                console.error(err);
+                showBanner(`Classification update error: ${err.message || 'Server error'}`, 'error');
+                await loadFilesList();
+            }
+        }
+
         // Load files list from express api
         async function loadFilesList() {
             const tbody = document.getElementById('files-list-table-body');
-            const badge = document.getElementById('files-count-badge');
             if (!tbody) return;
 
             try {
@@ -492,51 +703,7 @@
                 const data = await parseApiJson(res);
                 if (res.ok && data.success) {
                     window._cachedSystemFiles = Array.isArray(data.files) ? data.files : [];
-                    badge.textContent = `${window._cachedSystemFiles.length} Files`;
-                    if (window._cachedSystemFiles.length === 0) {
-                        tbody.innerHTML = `
-                            <tr>
-                                <td colspan="4" class="py-12 text-center text-slate-400">
-                                    <i data-lucide="inbox" class="w-8 h-8 mx-auto mb-2 text-slate-300"></i>
-                                    No spreadsheets found in folder
-                                </td>
-                            </tr>
-                        `;
-                    } else {
-                        tbody.innerHTML = window._cachedSystemFiles.map(file => {
-                            const date = new Date(file.mtime).toLocaleString();
-                            const sizeKb = (file.size / 1024).toFixed(1) + ' KB';
-                            const safeName = typeof escapeHtml === 'function' ? escapeHtml(file.name) : file.name;
-                            return `
-                                <tr class="hover:bg-slate-50/50">
-                                    <td class="py-4 px-6 font-semibold text-slate-700 flex items-center gap-2">
-                                        <i data-lucide="file-spreadsheet" class="w-4 h-4 text-emerald-600 flex-shrink-0"></i>
-                                        <span>${safeName}</span>
-                                    </td>
-                                    <td class="py-4 px-6 text-right font-medium text-slate-600">${sizeKb}</td>
-                                    <td class="py-4 px-6 text-slate-500 text-xs">${date}</td>
-                                    <td class="py-4 px-6 text-center">
-                                        <div class="inline-flex items-center justify-center gap-1">
-                                            <button type="button" data-download-file="${safeName}" class="text-blue-600 hover:text-blue-800 hover:bg-blue-50 p-1.5 rounded-lg transition-all" title="Download Imported (Old) File">
-                                                <i data-lucide="download" class="w-4 h-4"></i>
-                                            </button>
-                                            <button type="button" data-delete-file="${safeName}" class="text-red-500 hover:text-red-700 hover:bg-red-50 p-1.5 rounded-lg transition-all" title="Delete File">
-                                                <i data-lucide="trash-2" class="w-4 h-4"></i>
-                                            </button>
-                                        </div>
-                                    </td>
-                                </tr>
-                            `;
-                        }).join('');
-
-                        tbody.querySelectorAll('[data-download-file]').forEach(btn => {
-                            btn.addEventListener('click', () => downloadOldFile(btn.getAttribute('data-download-file')));
-                        });
-                        tbody.querySelectorAll('[data-delete-file]').forEach(btn => {
-                            btn.addEventListener('click', () => deleteFile(btn.getAttribute('data-delete-file')));
-                        });
-                    }
-                    lucide.createIcons();
+                    renderFilesDirectoryTable();
                 } else {
                     showBanner(data.error || 'Failed to list files', 'error');
                 }
@@ -544,7 +711,7 @@
                 console.error(err);
                 tbody.innerHTML = `
                     <tr>
-                        <td colspan="4" class="py-12 text-center text-red-500">
+                        <td colspan="5" class="py-12 text-center text-red-500">
                             <i data-lucide="alert-circle" class="w-8 h-8 mx-auto mb-2 text-red-400"></i>
                             Failed to load files from server. Please check backend connectivity and try again.
                         </td>
@@ -753,7 +920,7 @@
                 if (e.target.files.length > 0) {
                     const selected = e.target.files[0];
                     input.value = '';
-                    uploadFile(selected);
+                    stageFileForUpload(selected);
                 }
             };
 
@@ -770,20 +937,78 @@
                 e.preventDefault();
                 zone.classList.remove('border-red-400', 'bg-red-50/10');
                 if (e.dataTransfer.files.length > 0) {
-                    uploadFile(e.dataTransfer.files[0]);
+                    stageFileForUpload(e.dataTransfer.files[0]);
                 }
             };
         }
 
-        // Upload single file via Multer API
-        async function uploadFile(file) {
+        function stageFileForUpload(file) {
+            if (!file) return;
+            window._stagedUploadFile = file;
+
+            const box = document.getElementById('staged-upload-box');
+            const nameEl = document.getElementById('staged-file-name');
+            const metaEl = document.getElementById('staged-file-meta');
+            const classSelect = document.getElementById('upload-file-classification');
+
+            if (nameEl) nameEl.textContent = file.name;
+            if (metaEl) metaEl.textContent = `${(file.size / 1024).toFixed(1)} KB · Verify classification above, then click Upload`;
+            if (box) box.classList.remove('hidden');
+
+            // Auto-suggest classification if user hasn't picked one yet
+            if (classSelect && !classSelect.value) {
+                const suggested = suggestClassificationFromFilename(file.name);
+                if (suggested) {
+                    classSelect.value = suggested;
+                    handleUploadClassificationChange();
+                } else {
+                    classSelect.focus();
+                }
+            }
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+        }
+
+        function clearStagedUpload() {
+            window._stagedUploadFile = null;
+            const box = document.getElementById('staged-upload-box');
+            if (box) box.classList.add('hidden');
+        }
+
+        async function confirmUploadStagedFile() {
+            const file = window._stagedUploadFile;
+            if (!file) {
+                showBanner('Please select a spreadsheet file first.', 'error');
+                return;
+            }
+            const classSelect = document.getElementById('upload-file-classification');
+            const classification = classSelect ? classSelect.value : '';
+            if (!classification) {
+                showBanner('Please select a File Classification before uploading.', 'error');
+                if (classSelect) {
+                    classSelect.focus();
+                    classSelect.classList.add('border-red-500', 'ring-2', 'ring-red-200');
+                    setTimeout(() => classSelect.classList.remove('border-red-500', 'ring-2', 'ring-red-200'), 2000);
+                }
+                return;
+            }
+            await uploadFile(file, classification);
+        }
+
+        // Upload single classified file via Multer API
+        async function uploadFile(file, classification) {
             if (!isAcademicHeadUser()) {
-                queueApprovalAction('file_upload', { fileName: file.name });
+                queueApprovalAction('file_upload', { fileName: file.name, classification });
                 showBanner(`Upload for "${file.name}" is pending Academic Head approval.`, 'info');
                 return;
             }
 
+            const btn = document.getElementById('btn-confirm-upload');
+            const labelEl = document.getElementById('btn-confirm-upload-label');
+            if (btn) btn.disabled = true;
+            if (labelEl) labelEl.textContent = 'Uploading...';
+
             const formData = new FormData();
+            formData.append('classification', classification);
             formData.append('file', file);
 
             try {
@@ -794,16 +1019,23 @@
                 });
                 const data = await parseApiJson(res);
                 if (res.ok && data.success) {
-                    showBanner(`File "${file.name}" uploaded! Syncing data into database...`, 'info');
+                    clearStagedUpload();
                     await loadFilesList();
-                    // Automatically trigger database scan so the uploaded file's data is imported immediately
-                    await triggerDatabaseScan();
+                    if (data.syncsDb) {
+                        showBanner(`Uploaded "${file.name}" as [${data.classificationLabel}]! Syncing into database...`, 'info');
+                        await triggerDatabaseScan();
+                    } else {
+                        showBanner(`Uploaded "${file.name}" as [${data.classificationLabel}] in Spreadsheet Directory.`, 'success');
+                    }
                 } else {
                     showBanner(data.error || 'Upload failed', 'error');
                 }
             } catch (err) {
                 console.error(err);
                 showBanner(`Upload connection error: ${err.message || 'Could not reach server'}`, 'error');
+            } finally {
+                if (btn) btn.disabled = false;
+                if (labelEl) labelEl.textContent = 'Upload & Import File';
             }
         }
 

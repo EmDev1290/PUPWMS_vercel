@@ -192,26 +192,134 @@ const upload = multer({
 });
 const heavyOpsRateLimiter = createIpRateLimiter(60 * 1000, 25, 'heavy_file_ops');
 
+// File Classification Metadata Registry (persisted on disk + Cloud Firestore)
+const FILE_CLASSIFICATIONS = {
+    course_curriculum: { label: 'Course Curriculum', syncsDb: true },
+    faculty_profile: { label: 'Faculty Profile', syncsDb: true },
+    room: { label: 'Rooms & Facilities', syncsDb: true },
+    sections: { label: 'Program Sections', syncsDb: true },
+    faculty_workload: { label: 'Faculty Workloads', syncsDb: false },
+    section_timetable: { label: 'Section Timetables', syncsDb: false },
+    room_schedule: { label: 'Room Schedules', syncsDb: false },
+    other: { label: 'Other / Reference', syncsDb: false }
+};
+const ALLOWED_FILE_CLASSIFICATIONS = new Set(Object.keys(FILE_CLASSIFICATIONS));
+const CLASSIFICATIONS_META_FILE = path.join(__dirname, 'System_content_info', '.file_classifications.json');
+
+function inferDefaultFileClassification(filename) {
+    const upper = String(filename || '').toUpperCase();
+    if (upper.includes('ROOM-SCHEDULE') || upper.includes('ROOM_SCHEDULE') || upper.includes('ROOM SCHEDULE')) return 'room_schedule';
+    if (upper.includes('ROOM-ASSIGNED') || upper.includes('ROOM_ASSIGNED') || upper.includes('ROOMS') || upper.includes('ROOM')) return 'room';
+    if (upper.includes('WORKLOAD')) return 'faculty_workload';
+    if (upper.includes('TIMETABLE') || upper.includes('SECTION_SCHEDULE')) return 'section_timetable';
+    if (upper.includes('FACULTY-PROFILE') || upper.includes('FACULTY PROFILE') || upper.includes('FACULTY_PROFILE') || upper.includes('FACULTY')) return 'faculty_profile';
+    if (upper.includes('SECTION') && !upper.includes('CURRICULUM') && !upper.includes('OFFERING')) return 'sections';
+    return 'course_curriculum';
+}
+
+async function loadFileClassificationsMap() {
+    let map = {};
+    try {
+        if (fs.existsSync(CLASSIFICATIONS_META_FILE)) {
+            const raw = fs.readFileSync(CLASSIFICATIONS_META_FILE, 'utf8');
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                map = parsed;
+            }
+        }
+    } catch (_) { }
+
+    try {
+        const { db } = require('./config/firestore');
+        const doc = await db.collection('settings').doc('file_classifications').get();
+        if (doc.exists) {
+            const fsMap = doc.data()?.files;
+            if (fsMap && typeof fsMap === 'object') {
+                map = { ...fsMap, ...map };
+            }
+        }
+    } catch (_) { }
+    return map;
+}
+
+async function saveFileClassificationEntry(filename, classification, updatedBy = 'Academic Head') {
+    const safeName = path.basename(String(filename || ''));
+    const dir = path.join(__dirname, 'System_content_info');
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+
+    const map = await loadFileClassificationsMap();
+    const entry = {
+        classification,
+        updatedAt: new Date().toISOString(),
+        updatedBy: String(updatedBy || 'Academic Head')
+    };
+    map[safeName] = entry;
+
+    try {
+        fs.writeFileSync(CLASSIFICATIONS_META_FILE, JSON.stringify(map, null, 2), 'utf8');
+    } catch (e) {
+        console.warn('Could not write local file classification metadata:', e.message);
+    }
+
+    try {
+        const { db } = require('./config/firestore');
+        await db.collection('settings').doc('file_classifications').set({
+            files: map,
+            updatedAt: entry.updatedAt
+        }, { merge: true });
+    } catch (_) { }
+
+    return entry;
+}
+
+async function removeFileClassificationEntry(filename) {
+    const safeName = path.basename(String(filename || ''));
+    const map = await loadFileClassificationsMap();
+    if (!(safeName in map)) return;
+    delete map[safeName];
+
+    try {
+        fs.writeFileSync(CLASSIFICATIONS_META_FILE, JSON.stringify(map, null, 2), 'utf8');
+    } catch (_) { }
+
+    try {
+        const { db } = require('./config/firestore');
+        await db.collection('settings').doc('file_classifications').set({
+            files: map,
+            updatedAt: new Date().toISOString()
+        });
+    } catch (_) { }
+}
+
 // 1. GET /api/system-files: List Excel files inside System_content_info/ (Academic Head only)
-app.get('/api/system-files', verifyToken, requireAcademicHead, (req, res) => {
+app.get('/api/system-files', verifyToken, requireAcademicHead, async (req, res) => {
     try {
         const dir = path.join(__dirname, 'System_content_info');
         if (!fs.existsSync(dir)) {
             fs.mkdirSync(dir, { recursive: true });
         }
+        const classMap = await loadFileClassificationsMap();
         const files = fs.readdirSync(dir);
         const fileList = files
             .filter(f => f.endsWith('.xlsx') || f.endsWith('.ods'))
             .map(filename => {
                 const filePath = path.join(dir, filename);
                 const stats = fs.statSync(filePath);
+                const savedEntry = classMap[filename];
+                const savedClass = savedEntry?.classification;
+                const isExplicit = Boolean(savedClass && ALLOWED_FILE_CLASSIFICATIONS.has(savedClass));
+                const classification = isExplicit ? savedClass : inferDefaultFileClassification(filename);
                 return {
                     name: filename,
                     size: stats.size,
-                    mtime: stats.mtime
+                    mtime: stats.mtime,
+                    classification,
+                    classificationLabel: FILE_CLASSIFICATIONS[classification]?.label || 'Course Curriculum',
+                    syncsDb: Boolean(FILE_CLASSIFICATIONS[classification]?.syncsDb),
+                    inferred: !isExplicit
                 };
             });
-        res.json({ success: true, files: fileList });
+        res.json({ success: true, files: fileList, classifications: FILE_CLASSIFICATIONS });
     } catch (err) {
         console.error('List system files error:', err);
         res.status(500).json({ error: err.message });
@@ -285,16 +393,74 @@ app.post('/api/upload-system-file', heavyOpsRateLimiter, verifyToken, requireAca
             return res.status(400).json({ error: validation.error });
         }
 
+        const rawClassification = String(req.body?.classification || '').trim().toLowerCase();
+        if (!rawClassification || !ALLOWED_FILE_CLASSIFICATIONS.has(rawClassification)) {
+            try { if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path); } catch (_) { }
+            return res.status(400).json({
+                error: 'Please select a valid file classification (Course Curriculum, Faculty Profile, Rooms & Facilities, Program Sections, Faculty Workloads, Section Timetables, Room Schedules, or Other).'
+            });
+        }
+
+        const savedFilename = req.file.filename || req.file.originalname;
+        await saveFileClassificationEntry(savedFilename, rawClassification, req.user?.username || 'Academic Head');
+        const classLabel = FILE_CLASSIFICATIONS[rawClassification]?.label || rawClassification;
+
         await logAuditEvent(req, {
             action: 'FILE_UPLOADED',
             category: 'File Management',
-            target: req.file.filename || req.file.originalname,
-            details: `Validated & uploaded spreadsheet (${(req.file.size / 1024).toFixed(1)} KB, ${validation.sheetCount} sheet(s)) to System_content_info/.`,
+            target: savedFilename,
+            details: `Validated & uploaded [${classLabel}] spreadsheet (${(req.file.size / 1024).toFixed(1)} KB, ${validation.sheetCount} sheet(s)) to System_content_info/.`,
             status: 'success'
         });
-        res.json({ success: true, filename: req.file.filename || req.file.originalname, sheetCount: validation.sheetCount });
+        res.json({
+            success: true,
+            filename: savedFilename,
+            classification: rawClassification,
+            classificationLabel: classLabel,
+            syncsDb: Boolean(FILE_CLASSIFICATIONS[rawClassification]?.syncsDb),
+            sheetCount: validation.sheetCount
+        });
     } catch (err) {
         console.error('Upload system file error:', err);
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// 2.5. PATCH /api/system-files/classification: Update classification of an existing uploaded file (Academic Head only)
+app.patch('/api/system-files/classification', verifyToken, requireAcademicHead, async (req, res) => {
+    try {
+        const rawFilename = req.body?.filename;
+        const rawClassification = String(req.body?.classification || '').trim().toLowerCase();
+        if (!rawFilename) return res.status(400).json({ error: 'Missing filename' });
+        if (!ALLOWED_FILE_CLASSIFICATIONS.has(rawClassification)) {
+            return res.status(400).json({ error: 'Invalid file classification selected.' });
+        }
+        const safeFilename = path.basename(String(rawFilename));
+        const filePath = path.join(__dirname, 'System_content_info', safeFilename);
+        if (!fs.existsSync(filePath)) {
+            return res.status(404).json({ error: 'File not found in System_content_info/' });
+        }
+
+        await saveFileClassificationEntry(safeFilename, rawClassification, req.user?.username || 'Academic Head');
+        const classLabel = FILE_CLASSIFICATIONS[rawClassification]?.label || rawClassification;
+
+        await logAuditEvent(req, {
+            action: 'FILE_CLASSIFICATION_UPDATED',
+            category: 'File Management',
+            target: safeFilename,
+            details: `Updated file classification of "${safeFilename}" to "${classLabel}".`,
+            status: 'success'
+        });
+
+        res.json({
+            success: true,
+            filename: safeFilename,
+            classification: rawClassification,
+            classificationLabel: classLabel,
+            syncsDb: Boolean(FILE_CLASSIFICATIONS[rawClassification]?.syncsDb)
+        });
+    } catch (err) {
+        console.error('Update file classification error:', err);
         res.status(500).json({ error: err.message });
     }
 });
@@ -308,6 +474,7 @@ app.delete('/api/delete-system-file', verifyToken, requireAcademicHead, async (r
         const filePath = path.join(__dirname, 'System_content_info', safeFilename);
         if (fs.existsSync(filePath)) {
             fs.unlinkSync(filePath);
+            await removeFileClassificationEntry(safeFilename);
             await logAuditEvent(req, {
                 action: 'FILE_DELETED',
                 category: 'File Management',
@@ -384,6 +551,19 @@ app.post('/api/scan-system-files', heavyOpsRateLimiter, verifyToken, requireAcad
             fs.mkdirSync(dir, { recursive: true });
         }
         const files = fs.readdirSync(dir);
+        const classMap = await loadFileClassificationsMap();
+        const spreadsheetFiles = files.filter(f => f.endsWith('.xlsx') || f.endsWith('.ods'));
+
+        const resolveFileClass = (filename) => {
+            const saved = classMap[filename]?.classification;
+            if (saved && ALLOWED_FILE_CLASSIFICATIONS.has(saved)) return saved;
+            return inferDefaultFileClassification(filename);
+        };
+
+        const roomFiles = spreadsheetFiles.filter(f => resolveFileClass(f) === 'room');
+        const facultyFiles = spreadsheetFiles.filter(f => resolveFileClass(f) === 'faculty_profile');
+        const curriculumFiles = spreadsheetFiles.filter(f => resolveFileClass(f) === 'course_curriculum');
+        const sectionFiles = spreadsheetFiles.filter(f => resolveFileClass(f) === 'sections');
 
         // Standard datasets to accumulate
         const roomsToInsert = [];
@@ -397,32 +577,74 @@ app.post('/api/scan-system-files', heavyOpsRateLimiter, verifyToken, requireAcad
         const subjectKeysSet = new Set();
 
         // ----------------------------------------------------
-        // A. Parse Rooms Assigned Spreadsheet (bookSheets: true avoids loading 3.8MB of cells)
+        // A. Parse All Files Classified as Rooms & Facilities ('room')
+        // Supports both sheet-name-per-room workbooks (ROOM-ASSIGNED) and tabular Room/Building lists
         // ----------------------------------------------------
-        const roomFile = files.find(f => (f.toUpperCase().includes('ROOM-ASSIGNED') || f.toUpperCase().includes('ROOM')) && (f.endsWith('.xlsx') || f.endsWith('.ods')));
-        if (roomFile) {
-            const workbook = xlsx.readFile(path.join(dir, roomFile), { bookSheets: true });
-            workbook.SheetNames.forEach(sheetName => {
-                const cleanName = sheetName.trim();
-                if (!cleanName || roomNamesSet.has(cleanName)) return;
+        for (const roomFile of roomFiles) {
+            const fullPath = path.join(dir, roomFile);
+            const metaWb = xlsx.readFile(fullPath, { bookSheets: true });
+            let parsedTabularRooms = false;
 
-                let building = 'Main Building';
-                if (cleanName.startsWith('NB-') || cleanName.includes('NB')) {
-                    building = 'New Building';
+            if (metaWb.SheetNames.length <= 3) {
+                const workbook = xlsx.readFile(fullPath, { cellStyles: false, cellHTML: false, cellFormula: false });
+                for (const sName of workbook.SheetNames) {
+                    const sheet = workbook.Sheets[sName];
+                    const rows = xlsx.utils.sheet_to_json(sheet, { header: 1, blankrows: false, defval: '' });
+                    let roomCol = -1;
+                    let bldgCol = -1;
+                    let hdrIdx = -1;
+                    for (let i = 0; i < Math.min(10, rows.length); i++) {
+                        const row = rows[i] || [];
+                        row.forEach((cell, idx) => {
+                            const c = String(cell || '').toLowerCase().replace(/[^a-z]/g, '');
+                            if (c === 'room' || c === 'roomname' || c === 'roomno' || c === 'roomnumber') roomCol = idx;
+                            else if (c === 'building' || c === 'bldg' || c === 'buildingname' || c === 'location') bldgCol = idx;
+                        });
+                        if (roomCol !== -1) {
+                            hdrIdx = i;
+                            break;
+                        }
+                    }
+                    if (hdrIdx !== -1 && roomCol !== -1) {
+                        for (let i = hdrIdx + 1; i < rows.length; i++) {
+                            const row = rows[i] || [];
+                            const cleanName = String(row[roomCol] || '').trim();
+                            if (!cleanName || roomNamesSet.has(cleanName)) continue;
+                            let building = bldgCol !== -1 ? String(row[bldgCol] || '').trim() : '';
+                            if (!building) {
+                                building = (cleanName.startsWith('NB-') || cleanName.includes('NB')) ? 'New Building' : 'Main Building';
+                            }
+                            roomsToInsert.push({ name: cleanName, building });
+                            roomNamesSet.add(cleanName);
+                            parsedTabularRooms = true;
+                        }
+                    }
                 }
+            }
 
-                roomsToInsert.push({ name: cleanName, building });
-                roomNamesSet.add(cleanName);
-            });
+            if (!parsedTabularRooms) {
+                metaWb.SheetNames.forEach(sheetName => {
+                    const cleanName = sheetName.trim();
+                    if (!cleanName || roomNamesSet.has(cleanName)) return;
+
+                    let building = 'Main Building';
+                    if (cleanName.startsWith('NB-') || cleanName.includes('NB')) {
+                        building = 'New Building';
+                    }
+
+                    roomsToInsert.push({ name: cleanName, building });
+                    roomNamesSet.add(cleanName);
+                });
+            }
         }
 
         // ----------------------------------------------------
-        // B. Parse Faculty Profiles Spreadsheet
+        // B. Parse All Files Classified as Faculty Profile ('faculty_profile')
         // (Extracts Name, Designation, Degree/Attainment, Nature, Program)
         // NOTE: Loads are NOT extracted here. Loading is handled in scheduling.
         // ----------------------------------------------------
-        const facultyFile = files.find(f => (f.toUpperCase().includes('FACULTY-PROFILE') || f.toUpperCase().includes('FACULTY PROFILE') || f.toUpperCase().includes('FACULTY_PROFILE') || f.toUpperCase().includes('FACULTY')) && (f.endsWith('.xlsx') || f.endsWith('.ods')));
-        if (facultyFile) {
+        const facultyMap = new Map();
+        for (const facultyFile of facultyFiles) {
             const workbook = xlsx.readFile(path.join(dir, facultyFile), { cellStyles: false, cellHTML: false, cellFormula: false });
 
             const normalizeFacultySheetProgram = (sheetName) => {
@@ -435,8 +657,6 @@ app.post('/api/scan-system-files', heavyOpsRateLimiter, verifyToken, requireAcad
                 if (upper.includes('GEN-ED') || upper.includes('GEN ED') || upper.includes('GENERAL EDUCATION')) return 'General Education';
                 return null;
             };
-
-            const facultyMap = new Map();
 
             // Sort sheets: 2nd sem specific sheets first, then base sheets, then ALL FACULTY summary sheet
             const sortedFacultySheets = [...workbook.SheetNames].sort((a, b) => {
@@ -575,18 +795,14 @@ app.post('/api/scan-system-files', heavyOpsRateLimiter, verifyToken, requireAcad
                     });
                 }
             });
-
-            facultyToInsert.push(...facultyMap.values());
         }
+        facultyToInsert.push(...facultyMap.values());
 
         // ----------------------------------------------------
-        // C. Parse Course Curriculum / Offerings
+        // C. Parse All Files Classified as Course Curriculum ('course_curriculum')
         // (Extracts Program, Year, Semester, Subject, Lec, Lab, Units, Sections)
         // NOTE: Loads are NOT extracted here. Loading is handled in scheduling.
         // ----------------------------------------------------
-        const spreadsheetFiles = files.filter(f => f.endsWith('.xlsx') || f.endsWith('.ods'));
-        const curriculumFiles = spreadsheetFiles.filter(f => f !== roomFile && f !== facultyFile);
-
         const normalizeCell = (value) => value === null || value === undefined ? '' : String(value).trim();
 
         const cleanYearLevel = (text) => {
@@ -749,6 +965,49 @@ app.post('/api/scan-system-files', heavyOpsRateLimiter, verifyToken, requireAcad
                             is_bridging: isBridgingSheet ? 1 : 0
                         });
                         subjectKeysSet.add(subjectKey);
+                    }
+                }
+            }
+        }
+
+        // ----------------------------------------------------
+        // C2. Parse All Files Classified as Program Sections ('sections')
+        // ----------------------------------------------------
+        for (const secFile of sectionFiles) {
+            const workbook = xlsx.readFile(path.join(dir, secFile), { cellStyles: false, cellHTML: false, cellFormula: false });
+            for (const sheetName of workbook.SheetNames) {
+                const sheet = workbook.Sheets[sheetName];
+                const rows = xlsx.utils.sheet_to_json(sheet, { header: 1, blankrows: false, defval: '' });
+                let progCol = -1;
+                let secCol = -1;
+                let hdrIdx = -1;
+                for (let i = 0; i < Math.min(10, rows.length); i++) {
+                    const row = rows[i] || [];
+                    row.forEach((cell, idx) => {
+                        const c = normalizeCell(cell).toLowerCase().replace(/[^a-z]/g, '');
+                        if (c.includes('program') || c.includes('course')) progCol = idx;
+                        else if (c.includes('section')) secCol = idx;
+                    });
+                    if (secCol !== -1) {
+                        hdrIdx = i;
+                        break;
+                    }
+                }
+                const startIdx = hdrIdx !== -1 ? hdrIdx + 1 : 0;
+                const fallbackSecCol = secCol !== -1 ? secCol : 0;
+                for (let i = startIdx; i < rows.length; i++) {
+                    const row = rows[i] || [];
+                    const secName = normalizeCell(row[fallbackSecCol]);
+                    if (!secName || secName.toLowerCase().includes('section')) continue;
+                    const rawProg = progCol !== -1 ? normalizeCell(row[progCol]) : '';
+                    let secProg = rawProg ? mapProgramFromText(rawProg) : mapProgramFromText(secName);
+                    if (!rawProg && secProg === 'General Education') {
+                        secProg = mapProgramFromText(sheetName);
+                    }
+                    const sectionKey = `${secProg}::${secName}`;
+                    if (!sectionKeysSet.has(sectionKey)) {
+                        sectionsToInsert.push({ program_name: secProg, section_name: secName });
+                        sectionKeysSet.add(sectionKey);
                     }
                 }
             }

@@ -133,6 +133,7 @@ if (unprotectedRoutes.length === 0) {
 const serverJs = readRel('server.js') || '';
 const fileRoutes = [
     '/api/system-files',
+    '/api/system-files/classification',
     '/api/upload-system-file',
     '/api/delete-system-file',
     '/api/download-system-file/:filename',
@@ -147,7 +148,7 @@ for (const fr of fileRoutes) {
     }
 }
 if (allFileRoutesProtected) {
-    pass('All 5 File Management routes enforce verifyToken + requireAcademicHead');
+    pass('All 6 File Management routes enforce verifyToken + requireAcademicHead');
 }
 
 if (serverJs.includes('validateUploadedSpreadsheet') && serverJs.includes('0x50') && serverJs.includes('vbaProject.bin')) {
