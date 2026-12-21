@@ -181,18 +181,54 @@
                 </div>
 
                 <div class="bg-white p-6 rounded-3xl shadow-sm border border-gray-100 space-y-6">
-                    <div class="flex items-center justify-between">
+                    <div class="flex items-center justify-between gap-2">
                         <div class="rounded-2xl bg-orange-100 p-3 text-orange-700">
                             <i data-lucide="book-open" class="w-5 h-5"></i>
                         </div>
-                        <button id="add-subject-button" onclick="addSubject()"
-                            class="text-sm font-semibold text-orange-600">Add Subject</button>
+                        <div class="flex items-center gap-2">
+                            <button type="button" id="export-curriculum-button" onclick="openExportCurriculumModal()"
+                                class="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1.5 text-xs font-bold text-emerald-800 transition">
+                                <i data-lucide="download" class="w-3.5 h-3.5"></i> Export
+                            </button>
+                            <button id="add-subject-button" onclick="addSubject()"
+                                class="text-sm font-semibold text-orange-600 hover:text-orange-700">Add Subject</button>
+                        </div>
                     </div>
                     <div>
                         <h3 class="text-lg font-bold text-gray-900">Course Curriculum</h3>
-                        <p class="text-sm text-slate-500">Official program subjects.</p>
+                        <p class="text-sm text-slate-500">Official program subjects (supports Old &amp; New curricula).</p>
                         <div class="mt-2 text-xs text-slate-500">Total subjects: <span id="resource-subject-count"
                                 class="font-bold text-gray-900">0</span></div>
+                    </div>
+                    <!-- Curriculum Version Switcher & Active Manager -->
+                    <div class="rounded-2xl border border-orange-200/80 bg-orange-50/50 p-3 space-y-2.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-orange-900 flex items-center gap-1.5">
+                                <i data-lucide="git-branch" class="w-3.5 h-3.5"></i> Curriculum Version
+                            </span>
+                            <span id="resource-curriculum-active-badge"
+                                class="inline-flex items-center rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold">
+                                ACTIVE
+                            </span>
+                        </div>
+                        <select id="resource-curriculum-select" onchange="selectViewedProgramCurriculum(this.value)"
+                            class="w-full rounded-xl border border-orange-200 bg-white px-3 py-2 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-orange-400/30">
+                            <option value="Default Curriculum">Default Curriculum (Active)</option>
+                        </select>
+                        <div id="resource-curriculum-actions" class="flex flex-wrap items-center gap-1.5">
+                            <button type="button" id="btn-activate-curriculum" onclick="activateViewedProgramCurriculum()"
+                                class="hidden inline-flex items-center gap-1 rounded-lg bg-[#7f0000] hover:bg-[#660000] text-white px-2.5 py-1.5 text-[11px] font-bold shadow-xs transition">
+                                <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i> Set as Active
+                            </button>
+                            <button type="button" id="btn-add-curriculum" onclick="openAddCurriculumVersionModal()"
+                                class="inline-flex items-center gap-1 rounded-lg bg-white hover:bg-orange-100/70 border border-orange-200 text-orange-900 px-2.5 py-1.5 text-[11px] font-bold transition">
+                                <i data-lucide="plus" class="w-3.5 h-3.5"></i> New Curriculum
+                            </button>
+                            <button type="button" id="btn-delete-curriculum" onclick="deleteViewedProgramCurriculum()"
+                                class="hidden inline-flex items-center gap-1 rounded-lg bg-white hover:bg-red-50 border border-red-200 text-red-600 px-2.5 py-1.5 text-[11px] font-bold transition ml-auto">
+                                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Delete
+                            </button>
+                        </div>
                     </div>
                     <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
                         <select id="resource-year-select" onchange="setResourceYearLevel(this.value)"
@@ -273,9 +309,11 @@
     </div>
 
     <script src="../JS/tempDatabase.js"></script>
-    <script src="../JS/app.common.js?v=20261212-sec8"></script>
+    <script src="../JS/app.common.js?v=20261221-curr"></script>
     <script src="../JS/app.security-ops.js?v=20261212-sec8"></script>
-    <script src="../JS/app.page-program-resources.js?v=20261204-prog-res"></script>
+    <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+    <script src="../JS/app.excel-export.js?v=20261221-curr"></script>
+    <script src="../JS/app.page-program-resources.js?v=20261221-curr"></script>
 </body>
 
 </html>

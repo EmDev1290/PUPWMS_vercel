@@ -32,6 +32,9 @@ router.patch('/request-history/:id/status', verifyToken, apiController.updateReq
 
 router.post('/programs', verifyToken, requireAcademicHead, apiController.createProgram);
 router.patch('/programs/rename', verifyToken, requireAcademicHead, apiController.renameProgram);
+router.post('/programs/curriculums', verifyToken, requireAcademicHead, apiController.createProgramCurriculum);
+router.patch('/programs/active-curriculum', verifyToken, requireAcademicHead, apiController.setProgramActiveCurriculum);
+router.delete('/programs/curriculums', verifyToken, requireAcademicHead, apiController.deleteProgramCurriculum);
 router.post('/sections', verifyToken, requireAcademicHead, apiController.createSection);
 router.delete('/sections', verifyToken, requireAcademicHead, apiController.deleteSection);
 router.post('/subjects', verifyToken, requireAcademicHead, apiController.createSubject);

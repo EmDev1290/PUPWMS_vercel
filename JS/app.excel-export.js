@@ -37,8 +37,9 @@
             || 'All';
         const semesterLabel = semester === '1' ? 'First Semester'
             : semester === '2' ? 'Second Semester'
-                : semester === '3' || semester === 'Summer' ? 'Summer Term'
-                    : semester === 'All' ? 'All Semesters' : String(semester);
+                : (semester === '3' || semester === 'Summer' || semester === 'Summer Term' || semester === 'Summer Semester') ? 'Summer Term'
+                    : semester === 'Bridging' ? 'Bridging'
+                        : semester === 'All' ? 'All Semesters' : String(semester);
         return { schoolYear, semester, semesterLabel };
     }
 
@@ -324,7 +325,20 @@
     }
 
     function scheduleRows(worksheet, loads, firstDataRow, firstDataColumn, type) {
-        const starts = Array.isArray(TimeStarts) && TimeStarts.length ? TimeStarts : [];
+        const rawStarts = Array.isArray(TimeStarts) && TimeStarts.length ? TimeStarts : [];
+        const starts = rawStarts.filter(t => {
+            const mins = normalizedStart(t);
+            return Number.isFinite(mins) && mins >= 450 && mins < 1260;
+        });
+        if (starts.length === 0) {
+            for (let m = 450; m < 1260; m += 30) {
+                const h24 = Math.floor(m / 60);
+                const min = String(m % 60).padStart(2, '0');
+                const suffix = h24 >= 12 ? 'PM' : 'AM';
+                const h12 = String(h24 % 12 || 12).padStart(2, '0');
+                starts.push(`${h12}:${min} ${suffix}`);
+            }
+        }
         const occupied = new Set();
         const bySlot = new Map();
         loads.forEach(load => {
@@ -1769,16 +1783,55 @@
         };
     }
 
-    function buildCurriculumSheet(workbook, programName, isBridgingSheet = false) {
-        const program = State.db.programs?.[programName];
-        if (!program || !program.subjects) return null;
+    function normalizeCurriculumSemesterToken(value) {
+        const s = String(value || '').trim().toLowerCase();
+        if (!s || s === 'all' || s === 'all semesters') return 'all';
+        if (s === '1' || s.includes('1st') || s.includes('first')) return '1';
+        if (s === '2' || s.includes('2nd') || s.includes('second')) return '2';
+        if (s === '3' || s.includes('summer')) return '3';
+        if (s.includes('bridg')) return 'bridging';
+        return s;
+    }
 
-        // Check if there are any subjects of this type before creating the sheet
+    function doesCurriculumSemKeyMatchFilter(semKey, semFilter) {
+        const filterToken = normalizeCurriculumSemesterToken(semFilter);
+        if (filterToken === 'all' || filterToken === 'bridging') return true;
+        return normalizeCurriculumSemesterToken(semKey) === filterToken;
+    }
+
+    function buildCurriculumSheet(workbook, programName, isBridgingSheet = false, options = {}) {
+        const program = State.db.programs?.[programName];
+        if (!program) return null;
+
+        const activeCurrName = String(program.activeCurriculum || 'Default Curriculum').trim() || 'Default Curriculum';
+        const selectedCurrName = (options.curriculumName && program.curriculums?.[options.curriculumName])
+            ? options.curriculumName
+            : activeCurrName;
+        const subjectsMap = (program.curriculums && program.curriculums[selectedCurrName])
+            ? program.curriculums[selectedCurrName]
+            : (program.subjects || {});
+
+        if (!subjectsMap || typeof subjectsMap !== 'object' || Object.keys(subjectsMap).length === 0) return null;
+
+        const baseCtx = selectedContext();
+        const schoolYear = options.schoolYear || baseCtx.schoolYear;
+        const semester = options.semester !== undefined ? options.semester : baseCtx.semester;
+        const semToken = normalizeCurriculumSemesterToken(semester);
+        const semesterLabel = semToken === '1' ? '1st Semester'
+            : semToken === '2' ? '2nd Semester'
+                : semToken === '3' ? 'Summer Term'
+                    : semToken === 'bridging' ? 'Bridging'
+                        : 'All Semesters';
+
+        if (semToken === 'bridging' && !isBridgingSheet) return null;
+
+        // Check if there are any matching subjects for this sheet & semester filter before creating the sheet
         let subjectCount = 0;
-        Object.keys(program.subjects).forEach(yearKey => {
-            Object.keys(program.subjects[yearKey]).forEach(semKey => {
-                program.subjects[yearKey][semKey].forEach(subject => {
-                    const isBridging = typeof getSubjectBridgingStatus === 'function' && getSubjectBridgingStatus(programName, subject.name);
+        Object.keys(subjectsMap).forEach(yearKey => {
+            Object.keys(subjectsMap[yearKey] || {}).forEach(semKey => {
+                if (!doesCurriculumSemKeyMatchFilter(semKey, semester)) return;
+                (subjectsMap[yearKey][semKey] || []).forEach(subject => {
+                    const isBridging = Boolean(subject?.is_bridging) || (typeof getSubjectBridgingStatus === 'function' && getSubjectBridgingStatus(programName, subject.name));
                     if (isBridgingSheet ? isBridging : !isBridging) subjectCount++;
                 });
             });
@@ -1796,7 +1849,6 @@
         const colWidths = [16, 50, 8, 8, 14, 14, 22, 14, 22];
         colWidths.forEach((w, i) => { worksheet.getColumn(i + 1).width = w; });
 
-        const context = selectedContext();
         let currentRow = 1;
 
         // ===== TITLE ROW (Red background, white bold text) =====
@@ -1810,47 +1862,72 @@
         worksheet.getRow(currentRow).height = 35;
         currentRow++;
 
-        // Iterate semesters
-        const semesterOrder = ['1st Semester', '2nd Semester', 'Summer'];
-        const yearOrder = Object.keys(program.subjects).sort();
+        // ===== SUBTITLE ROW (Academic Year, Semester, Curriculum Version) =====
+        worksheet.mergeCells(currentRow, 1, currentRow, 9);
+        const subtitleCell = worksheet.getCell(currentRow, 1);
+        subtitleCell.value = `Academic Year: ${schoolYear}   |   Semester: ${semesterLabel}   |   Curriculum: ${selectedCurrName}`;
+        subtitleCell.font = { name: 'Segoe UI', size: 10, bold: true, color: { argb: CHARCOAL } };
+        subtitleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F4F6' } };
+        subtitleCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+        subtitleCell.border = curriculumThinBorder();
+        worksheet.getRow(currentRow).height = 22;
+        currentRow++;
 
-        const semesterKeys = new Set();
+        // Collect all semester keys present across year levels in order
+        const yearOrder = Object.keys(subjectsMap).sort();
+        const semesterKeysSet = new Set();
         yearOrder.forEach(yearKey => {
-            Object.keys(program.subjects[yearKey] || {}).forEach(semKey => semesterKeys.add(semKey));
+            Object.keys(subjectsMap[yearKey] || {}).forEach(semKey => {
+                if (doesCurriculumSemKeyMatchFilter(semKey, semester)) {
+                    semesterKeysSet.add(semKey);
+                }
+            });
         });
 
-        semesterOrder.forEach(semLabel => {
-            // Check if any year has this semester
-            const matchingSemKey = Array.from(semesterKeys).find(k =>
-                k === semLabel || k === semLabel.replace(' Semester', '') ||
-                (semLabel === '1st Semester' && (k === '1' || k === '1st Semester')) ||
-                (semLabel === '2nd Semester' && (k === '2' || k === '2nd Semester')) ||
-                (semLabel === 'Summer' && (k === '3' || k === 'Summer'))
-            );
-            if (!matchingSemKey) return;
+        const preferredOrder = ['1', '2', '3', 'bridging'];
+        const orderedSemKeys = Array.from(semesterKeysSet).sort((a, b) => {
+            const idxA = preferredOrder.indexOf(normalizeCurriculumSemesterToken(a));
+            const idxB = preferredOrder.indexOf(normalizeCurriculumSemesterToken(b));
+            if (idxA !== -1 && idxB !== -1 && idxA !== idxB) return idxA - idxB;
+            if (idxA !== -1) return -1;
+            if (idxB !== -1) return 1;
+            return String(a).localeCompare(String(b));
+        });
 
-            // Check if any year actually has subjects for this semester
-            const hasSubjects = yearOrder.some(yearKey =>
-                program.subjects[yearKey]?.[matchingSemKey]?.length > 0
-            );
+        orderedSemKeys.forEach(matchingSemKey => {
+            // Check if any year actually has matching subjects for this semester
+            const hasSubjects = yearOrder.some(yearKey => {
+                const list = subjectsMap[yearKey]?.[matchingSemKey] || [];
+                return list.some(subject => {
+                    const isBridging = Boolean(subject?.is_bridging) || (typeof getSubjectBridgingStatus === 'function' && getSubjectBridgingStatus(programName, subject.name));
+                    return isBridgingSheet ? isBridging : !isBridging;
+                });
+            });
             if (!hasSubjects) return;
+
+            const tok = normalizeCurriculumSemesterToken(matchingSemKey);
+            const semDisplayLabel = tok === '1' ? '1st Semester'
+                : tok === '2' ? '2nd Semester'
+                    : tok === '3' ? 'Summer Term'
+                        : tok === 'bridging' ? 'Bridging'
+                            : matchingSemKey;
 
             // ===== SEMESTER HEADER (bold, no background) =====
             worksheet.mergeCells(currentRow, 1, currentRow, 9);
             const semCell = worksheet.getCell(currentRow, 1);
-            semCell.value = semLabel;
+            semCell.value = semDisplayLabel;
             semCell.font = { name: 'Segoe UI', size: 12, bold: true, color: { argb: CURRICULUM_BLACK } };
             semCell.alignment = { horizontal: 'left', vertical: 'middle' };
             worksheet.getRow(currentRow).height = 25;
             currentRow++;
 
             yearOrder.forEach(yearKey => {
-                const subjects = program.subjects[yearKey]?.[matchingSemKey];
+                const subjects = subjectsMap[yearKey]?.[matchingSemKey];
                 if (!subjects || subjects.length === 0) return;
 
                 // Filter subjects based on sheet type
                 const filteredSubjects = subjects.filter(subject => {
-                    const isBridging = typeof getSubjectBridgingStatus === 'function' && getSubjectBridgingStatus(programName, subject.name);
+                    const isBridging = Boolean(subject?.is_bridging) || (typeof getSubjectBridgingStatus === 'function' && getSubjectBridgingStatus(programName, subject.name));
                     return isBridgingSheet ? isBridging : !isBridging;
                 });
 
@@ -1896,6 +1973,7 @@
                 if (yearSections.length === 0) yearSections = [''];
 
                 // ===== SECTION BLOCKS =====
+                const loadSemFilter = tok === '1' || tok === '2' || tok === '3' ? tok : (semToken === 'bridging' ? 'All' : semester);
                 yearSections.forEach((sectionName, index) => {
                     filteredSubjects.forEach(subject => {
                         const subjectName = subject.name || '';
@@ -1903,12 +1981,12 @@
                         const hours = typeof getSubjectHourParts === 'function' ? getSubjectHourParts(subject) : { lec: Number(subject.units) || 0, lab: 0 };
                         const isBridging = isBridgingSheet;
 
-                        // Find load assigned to this section
+                        // Find load assigned to this section for the chosen Academic Year & Semester
                         const load = (State.db.loads || []).find(l =>
                             l.sub === subjectName &&
                             l.program === programName &&
-                            l.sy === context.schoolYear &&
-                            isMatchingSemester(l, context.semester) &&
+                            l.sy === schoolYear &&
+                            isMatchingSemester(l, loadSemFilter) &&
                             (!sectionName || l.sec === sectionName)
                         );
 
@@ -1963,8 +2041,8 @@
             for (let row = 1; row <= currentRow; row++) {
                 const cell = worksheet.getCell(row, col);
                 
-                // Skip the first row (Title) entirely for width calculation to prevent Col 1 from becoming massive
-                if (row === 1) continue;
+                // Skip Title and Subtitle rows (rows 1 & 2) for width calculation
+                if (row <= 2) continue;
                 
                 // Skip merged header rows (Semester/Year) which only have a value in Col 1
                 if (col === 1 && worksheet.getCell(row, 2).value === null) continue;
@@ -1983,10 +2061,21 @@
         return worksheet;
     }
 
-    function exportProgramCurriculum(programName) {
+    function exportProgramCurriculum(programName, options = {}) {
         if (!ensureExcelJS()) return;
         const selected = String(programName || State.activeProgram || '').trim();
         const isAll = selected.toLowerCase() === 'all';
+        const baseCtx = selectedContext();
+        const schoolYear = options.schoolYear || baseCtx.schoolYear;
+        const semester = options.semester !== undefined ? options.semester : baseCtx.semester;
+        const semToken = normalizeCurriculumSemesterToken(semester);
+        const semFilePart = semToken === '1' ? '1st_Sem'
+            : semToken === '2' ? '2nd_Sem'
+                : semToken === '3' ? 'Summer'
+                    : semToken === 'bridging' ? 'Bridging'
+                        : 'All_Sem';
+        const syFilePart = safeFilename(schoolYear);
+        const exportOpts = { ...options, schoolYear, semester };
 
         const workbook = new ExcelJS.Workbook();
         const allProgramKeys = Object.keys(State.db.programs || {});
@@ -1994,20 +2083,24 @@
         if (isAll) {
             if (allProgramKeys.length === 0) return notifyBanner('No programs found.', 'error');
             allProgramKeys.sort().forEach(name => {
-                buildCurriculumSheet(workbook, name, false);
-                buildCurriculumSheet(workbook, name, true);
+                if (semToken !== 'bridging') buildCurriculumSheet(workbook, name, false, exportOpts);
+                buildCurriculumSheet(workbook, name, true, exportOpts);
             });
-            if (workbook.worksheets.length === 0) return notifyBanner('No curriculum subjects found to export.', 'error');
-            saveWorkbook(workbook, `Course_Curriculum_All_Programs_${new Date().toISOString().split('T')[0]}`);
+            if (workbook.worksheets.length === 0) return notifyBanner(`No curriculum subjects found for ${semFilePart.replace(/_/g, ' ')} (${schoolYear}).`, 'error');
+            return saveWorkbook(workbook, `Course_Curriculum_All_Programs_${syFilePart}_${semFilePart}`);
         } else {
             // Case-insensitive key resolution
             const resolvedKey = allProgramKeys.find(k => k.toLowerCase() === selected.toLowerCase()) || selected;
             if (!State.db.programs?.[resolvedKey]) {
                 return showBanner(`Program "${selected}" not found. Available: ${allProgramKeys.join(', ') || 'none'}`, 'error');
             }
-            buildCurriculumSheet(workbook, resolvedKey, false);
-            buildCurriculumSheet(workbook, resolvedKey, true);
-            saveWorkbook(workbook, `Course_Curriculum_${safeFilename(resolvedKey)}_${new Date().toISOString().split('T')[0]}`);
+            if (semToken !== 'bridging') buildCurriculumSheet(workbook, resolvedKey, false, exportOpts);
+            buildCurriculumSheet(workbook, resolvedKey, true, exportOpts);
+            if (workbook.worksheets.length === 0) {
+                return notifyBanner(`No curriculum subjects found for ${resolvedKey} (${semFilePart.replace(/_/g, ' ')} · ${schoolYear}).`, 'error');
+            }
+            const currFilePart = options.curriculumName ? `_${safeFilename(options.curriculumName)}` : '';
+            return saveWorkbook(workbook, `Course_Curriculum_${safeFilename(resolvedKey)}${currFilePart}_${syFilePart}_${semFilePart}`);
         }
     }
 
@@ -2032,7 +2125,7 @@
                     await exportFacultyProfileExcel('All');
                     break;
                 case 'course_curriculum':
-                    await exportProgramCurriculum('All');
+                    await exportProgramCurriculum('All', options);
                     break;
                 case 'section_timetables':
                     await exportAllSectionTimetables();

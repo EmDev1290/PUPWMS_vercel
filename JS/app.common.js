@@ -300,14 +300,14 @@ function generateTimeStarts(start = '07:00 AM', end = '09:00 PM', slotMinutes = 
     return slots;
 }
 
-const TimeStarts = generateTimeStarts('07:00 AM', '09:00 PM', 30);
+const TimeStarts = generateTimeStarts('07:30 AM', '08:30 PM', 30);
 const PreferredTimeRanges = [
-    '07:00 AM - 09:00 AM',
-    '09:30 AM - 11:30 AM',
-    '12:00 PM - 02:00 PM',
-    '02:30 PM - 04:30 PM',
-    '05:00 PM - 07:00 PM',
-    '07:30 PM - 09:30 PM'
+    '07:30 AM - 09:30 AM',
+    '10:00 AM - 12:00 PM',
+    '12:30 PM - 02:30 PM',
+    '03:00 PM - 05:00 PM',
+    '05:30 PM - 07:30 PM',
+    '07:00 PM - 09:00 PM'
 ];
 
 let currentLoadEditId = null;
@@ -2741,9 +2741,30 @@ function filterFacultyStatus(statusMode) {
     renderProgramResources();
 }
 
+function getActiveViewedCurriculumName(programName) {
+    const program = State.db.programs?.[programName];
+    const activeName = String(program?.activeCurriculum || 'Default Curriculum').trim() || 'Default Curriculum';
+    const viewed = State.viewedCurriculumByProgram?.[programName];
+    if (viewed && program?.curriculums && program.curriculums[viewed]) {
+        return viewed;
+    }
+    return activeName;
+}
+
+function getViewedCurriculumSubjectsMap(programName) {
+    const program = State.db.programs?.[programName];
+    if (!program) return {};
+    const currName = getActiveViewedCurriculumName(programName);
+    if (program.curriculums && typeof program.curriculums === 'object' && program.curriculums[currName]) {
+        return program.curriculums[currName];
+    }
+    return program.subjects || {};
+}
+
 // PROGRAM RESOURCES RENDERING MODULE
 function renderProgramResources() {
     const program = State.db.programs[State.activeProgram] || { profs: [], sections: [], subjects: {} };
+    const viewedSubjects = getViewedCurriculumSubjectsMap(State.activeProgram);
     const facultyObjs = facultyRegistry.filter(f => matchesProgram(f.program, State.activeProgram));
 
     const facultyCountEl = document.getElementById('resource-faculty-count');
@@ -2753,8 +2774,8 @@ function renderProgramResources() {
     if (sectionCountEl) sectionCountEl.innerText = program.sections ? program.sections.length : 0;
     if (subjectCountEl) {
         let totalCount = 0;
-        if (program.subjects && typeof program.subjects === 'object' && !Array.isArray(program.subjects)) {
-            Object.values(program.subjects).forEach(yearLvl => {
+        if (viewedSubjects && typeof viewedSubjects === 'object' && !Array.isArray(viewedSubjects)) {
+            Object.values(viewedSubjects).forEach(yearLvl => {
                 Object.values(yearLvl).forEach(semArr => {
                     if (Array.isArray(semArr)) totalCount += semArr.length;
                 });
@@ -2767,10 +2788,13 @@ function renderProgramResources() {
         document.getElementById('resource-program-name').innerText = State.activeProgram;
     }
     renderActiveProgramButtons();
+    if (typeof renderProgramCurriculumSelector === 'function') {
+        renderProgramCurriculumSelector();
+    }
 
     const yearSelect = document.getElementById('resource-year-select');
     const semesterSelect = document.getElementById('resource-semester-select');
-    const yearKeys = Object.keys(program.subjects || {}).sort();
+    const yearKeys = Object.keys(viewedSubjects || {}).sort();
     if (State.resourceYearLevel && !yearKeys.includes(State.resourceYearLevel)) {
         State.resourceYearLevel = '';
     }
@@ -2779,11 +2803,11 @@ function renderProgramResources() {
         yearSelect.value = State.resourceYearLevel || '';
     }
     const semesterSet = new Set();
-    if (State.resourceYearLevel && program.subjects?.[State.resourceYearLevel]) {
-        Object.keys(program.subjects[State.resourceYearLevel]).forEach(sk => semesterSet.add(sk));
+    if (State.resourceYearLevel && viewedSubjects?.[State.resourceYearLevel]) {
+        Object.keys(viewedSubjects[State.resourceYearLevel]).forEach(sk => semesterSet.add(sk));
     } else {
         yearKeys.forEach(yk => {
-            Object.keys(program.subjects?.[yk] || {}).forEach(sk => semesterSet.add(sk));
+            Object.keys(viewedSubjects?.[yk] || {}).forEach(sk => semesterSet.add(sk));
         });
     }
     const semesterKeys = Array.from(semesterSet);
@@ -2906,24 +2930,24 @@ function renderProgramResources() {
         let totalSubjectCount = 0;
         let visibleSubjectCount = 0;
 
-        if (program.subjects && Object.keys(program.subjects).length > 0) {
-            Object.values(program.subjects).forEach(yearObj => {
+        if (viewedSubjects && Object.keys(viewedSubjects).length > 0) {
+            Object.values(viewedSubjects).forEach(yearObj => {
                 Object.values(yearObj || {}).forEach(semArr => {
                     if (Array.isArray(semArr)) totalSubjectCount += semArr.length;
                 });
             });
 
-            const yearsToRender = State.resourceYearLevel ? [State.resourceYearLevel] : Object.keys(program.subjects).sort();
+            const yearsToRender = State.resourceYearLevel ? [State.resourceYearLevel] : Object.keys(viewedSubjects).sort();
             yearsToRender.forEach(yearKey => {
-                if (!program.subjects[yearKey]) return;
+                if (!viewedSubjects[yearKey]) return;
                 const yearSection = document.createElement('div');
                 yearSection.className = 'mb-4 space-y-2';
                 yearSection.innerHTML = `<h4 class="text-xs font-bold text-red-900 tracking-wider uppercase border-b pb-1 mb-2">${escapeHtml(yearKey)} Hierarchy</h4>`;
                 let yearHasMatches = false;
 
-                const semKeys = State.resourceSemester ? [State.resourceSemester] : Object.keys(program.subjects[yearKey] || {});
+                const semKeys = State.resourceSemester ? [State.resourceSemester] : Object.keys(viewedSubjects[yearKey] || {});
                 semKeys.forEach(semKey => {
-                    const semSubjects = Array.isArray(program.subjects[yearKey][semKey]) ? program.subjects[yearKey][semKey] : [];
+                    const semSubjects = Array.isArray(viewedSubjects[yearKey][semKey]) ? viewedSubjects[yearKey][semKey] : [];
                     if (!semSubjects.length) return;
 
                     const matchingSubjects = semSubjects.filter(sub => {
@@ -4539,7 +4563,12 @@ function openAddSubjectModal() {
                 showBanner('Program not found.', 'error');
                 return;
             }
-            const existingSame = (program.subjects?.[yearLevel]?.[semester] || []).find(
+            const currName = getActiveViewedCurriculumName(programName);
+            const activeCurrName = program.activeCurriculum || 'Default Curriculum';
+            const targetSubjectsMap = (program.curriculums && program.curriculums[currName])
+                ? program.curriculums[currName]
+                : (program.subjects || (program.subjects = {}));
+            const existingSame = (targetSubjectsMap?.[yearLevel]?.[semester] || []).find(
                 s => String(s.name || '').trim().toLowerCase() === subjectName.toLowerCase()
             );
             if (existingSame) {
@@ -4548,6 +4577,7 @@ function openAddSubjectModal() {
             }
             const apiPayload = {
                 program_name: programName,
+                curriculum_name: currName,
                 year_level: yearLevel,
                 semester,
                 subject_name: subjectName,
@@ -4557,7 +4587,7 @@ function openAddSubjectModal() {
                 units
             };
             if (!isAcademicHeadUser()) {
-                const queued = queueApprovalAction('subject_add', { programName, yearLevel, semester, subjectName, lec_units: lec, lab_units: lab, is_bridging: isBridging, units, apiPayload });
+                const queued = queueApprovalAction('subject_add', { programName, curriculumName: currName, yearLevel, semester, subjectName, lec_units: lec, lab_units: lab, is_bridging: isBridging, units, apiPayload });
                 if (!queued) return;
                 closeModal();
                 showBanner(`Adding subject ${subjectName} is pending Academic Head approval.`, 'info');
@@ -4574,11 +4604,16 @@ function openAddSubjectModal() {
                 return;
             }
             const newSubject = { name: subjectName, lec_units: lec, lab_units: lab, units, is_bridging: isBridging };
-            if (!program.subjects) program.subjects = {};
-            if (!program.subjects[yearLevel]) program.subjects[yearLevel] = {};
-            if (!program.subjects[yearLevel][semester]) program.subjects[yearLevel][semester] = [];
-            program.subjects[yearLevel][semester].push(newSubject);
-            syncProgramBridgingSubjects(program);
+            if (!program.curriculums) program.curriculums = { [activeCurrName]: program.subjects || {} };
+            if (!program.curriculums[currName]) program.curriculums[currName] = {};
+            const writeMap = program.curriculums[currName];
+            if (!writeMap[yearLevel]) writeMap[yearLevel] = {};
+            if (!writeMap[yearLevel][semester]) writeMap[yearLevel][semester] = [];
+            writeMap[yearLevel][semester].push(newSubject);
+            if (currName === activeCurrName) {
+                program.subjects = writeMap;
+                syncProgramBridgingSubjects(program);
+            }
 
             if (programName !== State.activeProgram) {
                 State.activeProgram = programName;
@@ -4769,11 +4804,14 @@ function deleteSubjectWithVerification(programName, yearKey, semKey, subjectName
                 return;
             }
             const program = State.db.programs[programName];
-            if (!program?.subjects?.[yearKey]?.[semKey]) {
+            const currName = getActiveViewedCurriculumName(programName);
+            const activeCurrName = program?.activeCurriculum || 'Default Curriculum';
+            const writeMap = (program?.curriculums && program.curriculums[currName]) ? program.curriculums[currName] : program?.subjects;
+            if (!writeMap?.[yearKey]?.[semKey]) {
                 showBanner('Subject not found.', 'error');
                 return;
             }
-            const arr = program.subjects[yearKey][semKey];
+            const arr = writeMap[yearKey][semKey];
             const idx = arr.findIndex(s => s.name === subjectName);
             if (idx === -1) {
                 showBanner('Subject not found.', 'error');
@@ -4781,13 +4819,14 @@ function deleteSubjectWithVerification(programName, yearKey, semKey, subjectName
             }
             const apiPayload = {
                 program_name: programName,
+                curriculum_name: currName,
                 year_level: yearKey,
                 semester: semKey,
                 subject_name: subjectName,
                 is_bridging: Boolean(isBridging || arr[idx]?.is_bridging)
             };
             if (!isHead) {
-                const queued = queueApprovalAction('subject_delete', { programName, yearLevel: yearKey, semester: semKey, subjectName, is_bridging: apiPayload.is_bridging, apiPayload });
+                const queued = queueApprovalAction('subject_delete', { programName, curriculumName: currName, yearLevel: yearKey, semester: semKey, subjectName, is_bridging: apiPayload.is_bridging, apiPayload });
                 if (!queued) return;
                 closeModal();
                 showBanner(`Removing subject ${subjectName} is pending Academic Head approval.`, 'info');
@@ -4805,9 +4844,12 @@ function deleteSubjectWithVerification(programName, yearKey, semKey, subjectName
             }
             arr.splice(idx, 1);
             // Clean up empty containers
-            if (arr.length === 0) delete program.subjects[yearKey][semKey];
-            if (Object.keys(program.subjects[yearKey] || {}).length === 0) delete program.subjects[yearKey];
-            syncProgramBridgingSubjects(program);
+            if (arr.length === 0) delete writeMap[yearKey][semKey];
+            if (Object.keys(writeMap[yearKey] || {}).length === 0) delete writeMap[yearKey];
+            if (currName === activeCurrName) {
+                program.subjects = writeMap;
+                syncProgramBridgingSubjects(program);
+            }
             persistState();
             closeModal();
             renderProgramResources();
@@ -5236,7 +5278,9 @@ function editSubject(programName, yearLevel, semester, subjectName, units, isBri
         showBanner('Sign in to edit a subject or submit an edit request.', 'error');
         return;
     }
-    const existingSubject = State.db.programs[programName]?.subjects?.[yearLevel]?.[semester]?.find(subject => subject.name === subjectName);
+    const currName = getActiveViewedCurriculumName(programName);
+    const viewedSubjectsMap = getViewedCurriculumSubjectsMap(programName);
+    const existingSubject = viewedSubjectsMap?.[yearLevel]?.[semester]?.find(subject => subject.name === subjectName);
     const existingHours = getSubjectHourParts(existingSubject || { units });
     const resolvedIsBridging = existingSubject ? Boolean(existingSubject.is_bridging) : Boolean(isBridging);
     const currentType = resolvedIsBridging ? 'bridging' : 'regular';
@@ -5321,8 +5365,10 @@ function editSubject(programName, yearLevel, semester, subjectName, units, isBri
                 return;
             }
 
+            const activeCurrName = program.activeCurriculum || 'Default Curriculum';
             const apiPayload = {
                 program_name: programName,
+                curriculum_name: currName,
                 old_year_level: yearLevel,
                 old_semester: semester || '',
                 old_subject_name: subjectName,
@@ -5337,6 +5383,7 @@ function editSubject(programName, yearLevel, semester, subjectName, units, isBri
             if (!isAcademicHeadUser()) {
                 const queued = queueApprovalAction('subject_edit', {
                     programName,
+                    curriculumName: currName,
                     oldYearLevel: yearLevel,
                     oldSemester: semester,
                     oldSubjectName: subjectName,
@@ -5373,9 +5420,12 @@ function editSubject(programName, yearLevel, semester, subjectName, units, isBri
                 is_bridging: updatedIsBridging
             };
 
-            if (!program.subjects) program.subjects = {};
-            if (yearLevel === updatedYearLevel && semester === updatedSemester && Array.isArray(program.subjects?.[yearLevel]?.[semester])) {
-                const arr = program.subjects[yearLevel][semester];
+            if (!program.curriculums) program.curriculums = { [activeCurrName]: program.subjects || {} };
+            if (!program.curriculums[currName]) program.curriculums[currName] = {};
+            const writeMap = program.curriculums[currName];
+
+            if (yearLevel === updatedYearLevel && semester === updatedSemester && Array.isArray(writeMap?.[yearLevel]?.[semester])) {
+                const arr = writeMap[yearLevel][semester];
                 const idx = arr.findIndex(sub => sub.name === subjectName);
                 if (idx !== -1) {
                     arr[idx] = newSubject;
@@ -5383,21 +5433,24 @@ function editSubject(programName, yearLevel, semester, subjectName, units, isBri
                     arr.push(newSubject);
                 }
             } else {
-                if (program.subjects?.[yearLevel]?.[semester]) {
-                    program.subjects[yearLevel][semester] = program.subjects[yearLevel][semester].filter(sub => sub.name !== subjectName);
-                    if (program.subjects[yearLevel][semester].length === 0) {
-                        delete program.subjects[yearLevel][semester];
+                if (writeMap?.[yearLevel]?.[semester]) {
+                    writeMap[yearLevel][semester] = writeMap[yearLevel][semester].filter(sub => sub.name !== subjectName);
+                    if (writeMap[yearLevel][semester].length === 0) {
+                        delete writeMap[yearLevel][semester];
                     }
-                    if (Object.keys(program.subjects[yearLevel] || {}).length === 0) {
-                        delete program.subjects[yearLevel];
+                    if (Object.keys(writeMap[yearLevel] || {}).length === 0) {
+                        delete writeMap[yearLevel];
                     }
                 }
-                if (!program.subjects[updatedYearLevel]) program.subjects[updatedYearLevel] = {};
-                if (!program.subjects[updatedYearLevel][updatedSemester]) program.subjects[updatedYearLevel][updatedSemester] = [];
-                program.subjects[updatedYearLevel][updatedSemester].push(newSubject);
+                if (!writeMap[updatedYearLevel]) writeMap[updatedYearLevel] = {};
+                if (!writeMap[updatedYearLevel][updatedSemester]) writeMap[updatedYearLevel][updatedSemester] = [];
+                writeMap[updatedYearLevel][updatedSemester].push(newSubject);
             }
 
-            syncProgramBridgingSubjects(program);
+            if (currName === activeCurrName) {
+                program.subjects = writeMap;
+                syncProgramBridgingSubjects(program);
+            }
 
             if (State.resourceYearLevel && State.resourceYearLevel !== updatedYearLevel) {
                 State.resourceYearLevel = updatedYearLevel;
@@ -6831,9 +6884,10 @@ function renderRoomSchedulePreview() {
             if (slot) skipCell[load.day][slot] = true;
         }
     });
-    let html = `<div class="overflow-x-auto"><table class="min-w-full border-collapse text-[11px]"><thead><tr><th class="border bg-slate-100 px-3 py-2 text-left uppercase text-slate-500">TIME </th>${Days.map(day => `<th class="border bg-slate-100 px-3 py-2 text-left uppercase text-slate-500">${day}</th>`).join('')}</tr></thead><tbody>`;
+    let html = `<div class="overflow-x-auto"><table class="min-w-full border-collapse text-[11px]"><thead><tr><th class="border bg-slate-100 px-3 py-2 text-left uppercase text-slate-500 whitespace-nowrap">TIME (7:30 AM - 9:00 PM)</th>${Days.map(day => `<th class="border bg-slate-100 px-3 py-2 text-left uppercase text-slate-500">${day}</th>`).join('')}</tr></thead><tbody>`;
     TimeStarts.forEach(start => {
-        html += `<tr class="odd:bg-white even:bg-slate-50/50"><td class="border px-3 py-1.5 font-semibold text-slate-500">${start}</td>`;
+        const slotEnd = formatTime(parseTimeStr(start) + 30);
+        html += `<tr class="odd:bg-white even:bg-slate-50/50"><td class="border px-3 py-1.5 font-semibold text-slate-500 whitespace-nowrap">${start} - ${slotEnd}</td>`;
         Days.forEach(day => {
             if (skipCell[day][start]) return;
             const entry = scheduleMap[day][start];
@@ -6971,9 +7025,10 @@ function renderFacultyCalendar() {
             if (slot) skipCell[load.day][slot] = true;
         }
     });
-    let html = `<div class="overflow-x-auto"><table class="min-w-full border-collapse text-[11px]"><thead><tr><th class="border bg-slate-100 px-3 py-2 text-left text-slate-500 uppercase">TIME</th>${Days.map(day => `<th class="border bg-slate-100 px-3 py-2 text-left text-slate-500 uppercase">${day}</th>`).join('')}</tr></thead><tbody>`;
+    let html = `<div class="overflow-x-auto"><table class="min-w-full border-collapse text-[11px]"><thead><tr><th class="border bg-slate-100 px-3 py-2 text-left text-slate-500 uppercase whitespace-nowrap">TIME (7:30 AM - 9:00 PM)</th>${Days.map(day => `<th class="border bg-slate-100 px-3 py-2 text-left text-slate-500 uppercase">${day}</th>`).join('')}</tr></thead><tbody>`;
     TimeStarts.forEach(start => {
-        html += `<tr class="odd:bg-white even:bg-slate-50/50"><td class="border px-3 py-1.5 font-semibold text-slate-500">${start}</td>`;
+        const slotEnd = formatTime(parseTimeStr(start) + 30);
+        html += `<tr class="odd:bg-white even:bg-slate-50/50"><td class="border px-3 py-1.5 font-semibold text-slate-500 whitespace-nowrap">${start} - ${slotEnd}</td>`;
         Days.forEach(day => {
             if (skipCell[day][start]) return;
             const entry = scheduleMap[day][start];
@@ -7152,9 +7207,10 @@ function renderTimetable() {
             if (slot) skipCell[load.day][slot] = true;
         }
     });
-    let html = `<div class="overflow-x-auto"><table class="min-w-full border-collapse text-[11px]"><thead><tr><th class="border bg-slate-100 px-3 py-2 text-left uppercase text-slate-500">TIME</th>${Days.map(day => `<th class="border bg-slate-100 px-3 py-2 text-left uppercase text-slate-500">${day}</th>`).join('')}</tr></thead><tbody>`;
+    let html = `<div class="overflow-x-auto"><table class="min-w-full border-collapse text-[11px]"><thead><tr><th class="border bg-slate-100 px-3 py-2 text-left uppercase text-slate-500 whitespace-nowrap">TIME (7:30 AM - 9:00 PM)</th>${Days.map(day => `<th class="border bg-slate-100 px-3 py-2 text-left uppercase text-slate-500">${day}</th>`).join('')}</tr></thead><tbody>`;
     TimeStarts.forEach(start => {
-        html += `<tr class="odd:bg-white even:bg-slate-50/50"><td class="border px-3 py-1.5 font-semibold text-slate-500">${start}</td>`;
+        const slotEnd = formatTime(parseTimeStr(start) + 30);
+        html += `<tr class="odd:bg-white even:bg-slate-50/50"><td class="border px-3 py-1.5 font-semibold text-slate-500 whitespace-nowrap">${start} - ${slotEnd}</td>`;
         Days.forEach(day => {
             if (skipCell[day][start]) return;
             const entry = scheduleMap[day][start];

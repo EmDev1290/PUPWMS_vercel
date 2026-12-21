@@ -269,6 +269,7 @@ exports.getInitialState = async (req, res) => {
                 const seenSections = new Set();
                 const seenSubjects = new Set();
 
+                const programMetaMap = {};
                 programsSnap.docs.forEach(d => {
                     const data = d.data() || {};
                     const progName = String(data.name || d.id || '').trim();
@@ -276,6 +277,22 @@ exports.getInitialState = async (req, res) => {
                     if (!seenProgramNames.has(progName)) {
                         seenProgramNames.add(progName);
                         progRows.push({ name: progName });
+                    }
+                    if (!programMetaMap[progName]) {
+                        programMetaMap[progName] = {
+                            activeCurriculum: String(data.activeCurriculum || '').trim() || 'Default Curriculum',
+                            curriculums: {}
+                        };
+                    }
+                    if (data.activeCurriculum) {
+                        programMetaMap[progName].activeCurriculum = String(data.activeCurriculum).trim();
+                    }
+                    if (data.curriculums && typeof data.curriculums === 'object' && !Array.isArray(data.curriculums)) {
+                        for (const [cName, cSubs] of Object.entries(data.curriculums)) {
+                            if (Array.isArray(cSubs)) {
+                                programMetaMap[progName].curriculums[cName] = cSubs;
+                            }
+                        }
                     }
                     (Array.isArray(data.sections) ? data.sections : []).forEach(sec => {
                         const trimmedSec = String(sec || '').trim();
@@ -294,6 +311,7 @@ exports.getInitialState = async (req, res) => {
                         }
                     });
                 });
+                req._firestoreProgramMetaMap = programMetaMap;
                 const sySet = new Set();
                 sySnap.docs.forEach(d => {
                     const syName = String(d.data()?.name || d.id || '').trim();
@@ -355,16 +373,11 @@ exports.getInitialState = async (req, res) => {
         const rooms = roomRows.map(r => ({ name: r.name, building: r.building }));
         const buildings = [...new Set(roomRows.map(r => r.building))];
 
-        const programs = {};
-        progRows.forEach(p => {
-            const progName = p.name;
-            const sections = [...new Set(sectionRows.filter(s => s.program_name === progName).map(s => s.section_name))];
-            const profs = facultyRows.filter(f => matchesProgram(f.program, progName)).map(f => f.name);
-
-            const subjects = {};
-            const bridgingSubjects = [];
-            const progSubs = subjectRows.filter(s => s.program_name === progName);
-            progSubs.forEach(s => {
+        const groupRawSubjects = (rawList) => {
+            const grouped = {};
+            const bridging = [];
+            (Array.isArray(rawList) ? rawList : []).forEach(s => {
+                if (!s || !s.subject_name) return;
                 const hasComponentHours = (s.lec_units !== undefined && s.lec_units !== null)
                     || (s.lab_units !== undefined && s.lab_units !== null)
                     || (s.lec !== undefined && s.lec !== null)
@@ -376,20 +389,49 @@ exports.getInitialState = async (req, res) => {
                     name: s.subject_name,
                     lec_units: lecUnits,
                     lab_units: labUnits,
-                    units: totalUnits
+                    units: totalUnits,
+                    is_bridging: !!s.is_bridging
                 };
-                subject.is_bridging = !!s.is_bridging;
                 const semKey = s.semester || (subject.is_bridging ? 'Bridging' : '1st Semester');
                 const yearKey = s.year_level || '1st Year';
-                if (!subjects[yearKey]) subjects[yearKey] = {};
-                if (!subjects[yearKey][semKey]) subjects[yearKey][semKey] = [];
-                subjects[yearKey][semKey].push(subject);
-                if (subject.is_bridging) {
-                    bridgingSubjects.push(subject);
-                }
+                if (!grouped[yearKey]) grouped[yearKey] = {};
+                if (!grouped[yearKey][semKey]) grouped[yearKey][semKey] = [];
+                grouped[yearKey][semKey].push(subject);
+                if (subject.is_bridging) bridging.push(subject);
             });
+            return { subjects: grouped, bridgingSubjects: bridging };
+        };
 
-            programs[progName] = { profs, sections, subjects, bridgingSubjects };
+        const fsProgMeta = req._firestoreProgramMetaMap || {};
+        const programs = {};
+        progRows.forEach(p => {
+            const progName = p.name;
+            const sections = [...new Set(sectionRows.filter(s => s.program_name === progName).map(s => s.section_name))];
+            const profs = facultyRows.filter(f => matchesProgram(f.program, progName)).map(f => f.name);
+
+            const progSubs = subjectRows.filter(s => s.program_name === progName);
+            const activeGrouped = groupRawSubjects(progSubs);
+
+            const meta = fsProgMeta[progName] || {};
+            const activeCurriculum = meta.activeCurriculum || 'Default Curriculum';
+            const curriculums = {};
+            if (meta.curriculums && Object.keys(meta.curriculums).length > 0) {
+                for (const [cName, rawSubs] of Object.entries(meta.curriculums)) {
+                    curriculums[cName] = groupRawSubjects(rawSubs).subjects;
+                }
+            }
+            if (!curriculums[activeCurriculum]) {
+                curriculums[activeCurriculum] = activeGrouped.subjects;
+            }
+
+            programs[progName] = {
+                profs,
+                sections,
+                subjects: activeGrouped.subjects,
+                bridgingSubjects: activeGrouped.bridgingSubjects,
+                activeCurriculum,
+                curriculums
+            };
         });
 
         const loads = loadRows.map(l => ({
@@ -1807,21 +1849,33 @@ exports.createSubject = async (req, res) => {
         try {
             const { db, sanitizeDocId } = require('../config/firestore');
             const resolved = await resolveProgramDoc(db, sanitizeDocId, trimmedProgram);
-            const subjects = Array.isArray(resolved.data.subjects) ? [...resolved.data.subjects] : [];
-            const existingIdx = subjects.findIndex(s =>
+            const activeCurr = String(resolved.data.activeCurriculum || 'Default Curriculum').trim() || 'Default Curriculum';
+            const targetCurr = String(req.body.curriculum_name || activeCurr).trim() || activeCurr;
+            const curriculums = (resolved.data.curriculums && typeof resolved.data.curriculums === 'object' && !Array.isArray(resolved.data.curriculums))
+                ? { ...resolved.data.curriculums }
+                : {};
+            if (!Array.isArray(curriculums[activeCurr])) {
+                curriculums[activeCurr] = Array.isArray(resolved.data.subjects) ? [...resolved.data.subjects] : [];
+            }
+            const targetList = Array.isArray(curriculums[targetCurr]) ? [...curriculums[targetCurr]] : [];
+            const existingIdx = targetList.findIndex(s =>
                 String(s.subject_name || '').trim().toLowerCase() === trimmedSubject.toLowerCase()
                 && String(s.year_level || '').trim().toLowerCase() === trimmedYear.toLowerCase()
                 && String(s.semester || '').trim().toLowerCase() === resolvedSemester.toLowerCase()
             );
             if (existingIdx !== -1) {
-                subjects[existingIdx] = subjectObj;
+                targetList[existingIdx] = subjectObj;
             } else {
-                subjects.push(subjectObj);
+                targetList.push(subjectObj);
             }
+            curriculums[targetCurr] = targetList;
+            const activeSubjects = targetCurr === activeCurr ? targetList : (curriculums[activeCurr] || []);
             await resolved.ref.set({
                 name: trimmedProgram,
                 sections: resolved.data.sections || [],
-                subjects
+                activeCurriculum: activeCurr,
+                curriculums,
+                subjects: activeSubjects
             }, { merge: true });
             if (resolved.legacyRef) {
                 await resolved.legacyRef.delete().catch(() => { });
@@ -1971,7 +2025,15 @@ exports.updateSubject = async (req, res) => {
         try {
             const { db, sanitizeDocId } = require('../config/firestore');
             const resolved = await resolveProgramDoc(db, sanitizeDocId, trimmedProgram);
-            const subs = Array.isArray(resolved.data.subjects) ? [...resolved.data.subjects] : [];
+            const activeCurr = String(resolved.data.activeCurriculum || 'Default Curriculum').trim() || 'Default Curriculum';
+            const targetCurr = String(req.body.curriculum_name || activeCurr).trim() || activeCurr;
+            const curriculums = (resolved.data.curriculums && typeof resolved.data.curriculums === 'object' && !Array.isArray(resolved.data.curriculums))
+                ? { ...resolved.data.curriculums }
+                : {};
+            if (!Array.isArray(curriculums[activeCurr])) {
+                curriculums[activeCurr] = Array.isArray(resolved.data.subjects) ? [...resolved.data.subjects] : [];
+            }
+            const subs = Array.isArray(curriculums[targetCurr]) ? [...curriculums[targetCurr]] : [];
 
             let matchIdx = subs.findIndex(s =>
                 String(s.subject_name || '').trim() === trimmedOldSubject
@@ -1994,10 +2056,15 @@ exports.updateSubject = async (req, res) => {
                 subs.push(updatedSubjectObj);
             }
 
+            curriculums[targetCurr] = subs;
+            const activeSubjects = targetCurr === activeCurr ? subs : (curriculums[activeCurr] || []);
+
             await resolved.ref.set({
                 name: trimmedProgram,
                 sections: resolved.data.sections || [],
-                subjects: subs
+                activeCurriculum: activeCurr,
+                curriculums,
+                subjects: activeSubjects
             }, { merge: true });
             if (resolved.legacyRef) {
                 await resolved.legacyRef.delete().catch(() => { });
@@ -2060,7 +2127,15 @@ exports.deleteSubject = async (req, res) => {
         try {
             const { db, sanitizeDocId } = require('../config/firestore');
             const resolved = await resolveProgramDoc(db, sanitizeDocId, trimmedProgram);
-            const originalSubs = Array.isArray(resolved.data.subjects) ? [...resolved.data.subjects] : [];
+            const activeCurr = String(resolved.data.activeCurriculum || 'Default Curriculum').trim() || 'Default Curriculum';
+            const targetCurr = String(req.body.curriculum_name || activeCurr).trim() || activeCurr;
+            const curriculums = (resolved.data.curriculums && typeof resolved.data.curriculums === 'object' && !Array.isArray(resolved.data.curriculums))
+                ? { ...resolved.data.curriculums }
+                : {};
+            if (!Array.isArray(curriculums[activeCurr])) {
+                curriculums[activeCurr] = Array.isArray(resolved.data.subjects) ? [...resolved.data.subjects] : [];
+            }
+            const originalSubs = Array.isArray(curriculums[targetCurr]) ? [...curriculums[targetCurr]] : [];
             let removed = false;
             const subs = originalSubs.filter(s => {
                 const exactMatch = String(s.subject_name || '').trim() === trimmedSubject
@@ -2076,10 +2151,15 @@ exports.deleteSubject = async (req, res) => {
                 ? subs
                 : originalSubs.filter(s => String(s.subject_name || '').trim() !== trimmedSubject);
 
+            curriculums[targetCurr] = finalSubs;
+            const activeSubjects = targetCurr === activeCurr ? finalSubs : (curriculums[activeCurr] || []);
+
             await resolved.ref.set({
                 name: trimmedProgram,
                 sections: resolved.data.sections || [],
-                subjects: finalSubs
+                activeCurriculum: activeCurr,
+                curriculums,
+                subjects: activeSubjects
             }, { merge: true });
             if (resolved.legacyRef) {
                 await resolved.legacyRef.delete().catch(() => { });
@@ -4052,6 +4132,173 @@ exports.updateSecurityIncident = async (req, res) => {
     } catch (err) {
         console.error('Update security incident error:', err);
         res.status(500).json({ error: err.message || 'Failed to update security incident' });
+    }
+};
+
+// ============================================================
+// 14. MULTI-CURRICULUM VERSION MANAGEMENT (NEW vs OLD CURRICULUM)
+// ============================================================
+exports.createProgramCurriculum = async (req, res) => {
+    try {
+        const { program_name, curriculum_name, copy_from, set_active } = req.body || {};
+        if (!isText(program_name, 100) || !isText(curriculum_name, 100)) {
+            return res.status(400).json({ error: 'Program name and curriculum version name are required.' });
+        }
+        const trimmedProgram = program_name.trim();
+        const trimmedCurriculum = curriculum_name.trim();
+        const shouldActivate = set_active === true || set_active === 'true';
+
+        const { db, sanitizeDocId } = require('../config/firestore');
+        const resolved = await resolveProgramDoc(db, sanitizeDocId, trimmedProgram);
+        const currentActive = String(resolved.data.activeCurriculum || 'Default Curriculum').trim() || 'Default Curriculum';
+        const curriculums = (resolved.data.curriculums && typeof resolved.data.curriculums === 'object' && !Array.isArray(resolved.data.curriculums))
+            ? { ...resolved.data.curriculums }
+            : {};
+
+        if (!Array.isArray(curriculums[currentActive])) {
+            curriculums[currentActive] = Array.isArray(resolved.data.subjects) ? [...resolved.data.subjects] : [];
+        }
+        if (curriculums[trimmedCurriculum]) {
+            return res.status(400).json({ error: `Curriculum "${trimmedCurriculum}" already exists for ${trimmedProgram}.` });
+        }
+
+        const sourceName = String(copy_from || '').trim();
+        const seededSubjects = (sourceName && Array.isArray(curriculums[sourceName]))
+            ? curriculums[sourceName].map(s => ({ ...s, program_name: trimmedProgram }))
+            : [];
+
+        curriculums[trimmedCurriculum] = seededSubjects;
+        const nextActive = shouldActivate ? trimmedCurriculum : currentActive;
+        const nextActiveSubjects = curriculums[nextActive] || [];
+
+        await resolved.ref.set({
+            name: trimmedProgram,
+            sections: resolved.data.sections || [],
+            activeCurriculum: nextActive,
+            curriculums,
+            subjects: nextActiveSubjects
+        }, { merge: true });
+        if (resolved.legacyRef) {
+            await resolved.legacyRef.delete().catch(() => { });
+        }
+
+        await logAuditEvent(req, {
+            action: 'CURRICULUM_CREATED',
+            category: 'Program Resources',
+            target: `${trimmedProgram} — ${trimmedCurriculum}`,
+            details: `Created curriculum "${trimmedCurriculum}" for ${trimmedProgram}${sourceName ? ` (copied ${seededSubjects.length} subjects from "${sourceName}")` : ' (empty)'}${shouldActivate ? ' and set as ACTIVE.' : '.'}`
+        });
+
+        res.json({
+            success: true,
+            program: trimmedProgram,
+            curriculumName: trimmedCurriculum,
+            activeCurriculum: nextActive,
+            subjectCount: seededSubjects.length
+        });
+    } catch (err) {
+        console.error('Create program curriculum error:', err);
+        res.status(500).json({ error: err.message || 'Failed to create curriculum version' });
+    }
+};
+
+exports.setProgramActiveCurriculum = async (req, res) => {
+    try {
+        const { program_name, curriculum_name } = req.body || {};
+        if (!isText(program_name, 100) || !isText(curriculum_name, 100)) {
+            return res.status(400).json({ error: 'Program name and curriculum name are required.' });
+        }
+        const trimmedProgram = program_name.trim();
+        const trimmedCurriculum = curriculum_name.trim();
+
+        const { db, sanitizeDocId } = require('../config/firestore');
+        const resolved = await resolveProgramDoc(db, sanitizeDocId, trimmedProgram);
+        const currentActive = String(resolved.data.activeCurriculum || 'Default Curriculum').trim() || 'Default Curriculum';
+        const curriculums = (resolved.data.curriculums && typeof resolved.data.curriculums === 'object' && !Array.isArray(resolved.data.curriculums))
+            ? { ...resolved.data.curriculums }
+            : {};
+
+        if (!Array.isArray(curriculums[currentActive])) {
+            curriculums[currentActive] = Array.isArray(resolved.data.subjects) ? [...resolved.data.subjects] : [];
+        }
+        if (!Array.isArray(curriculums[trimmedCurriculum])) {
+            return res.status(404).json({ error: `Curriculum "${trimmedCurriculum}" was not found for ${trimmedProgram}.` });
+        }
+
+        const activeSubjects = curriculums[trimmedCurriculum];
+        await resolved.ref.set({
+            name: trimmedProgram,
+            sections: resolved.data.sections || [],
+            activeCurriculum: trimmedCurriculum,
+            curriculums,
+            subjects: activeSubjects
+        }, { merge: true });
+        if (resolved.legacyRef) {
+            await resolved.legacyRef.delete().catch(() => { });
+        }
+
+        await logAuditEvent(req, {
+            action: 'CURRICULUM_ACTIVATED',
+            category: 'Program Resources',
+            target: `${trimmedProgram} — ${trimmedCurriculum}`,
+            details: `Set "${trimmedCurriculum}" (${activeSubjects.length} subjects) as the ACTIVE curriculum for ${trimmedProgram}.`
+        });
+
+        res.json({
+            success: true,
+            program: trimmedProgram,
+            activeCurriculum: trimmedCurriculum,
+            subjectCount: activeSubjects.length
+        });
+    } catch (err) {
+        console.error('Set active curriculum error:', err);
+        res.status(500).json({ error: err.message || 'Failed to activate curriculum version' });
+    }
+};
+
+exports.deleteProgramCurriculum = async (req, res) => {
+    try {
+        const { program_name, curriculum_name } = req.body || {};
+        if (!isText(program_name, 100) || !isText(curriculum_name, 100)) {
+            return res.status(400).json({ error: 'Program name and curriculum name are required.' });
+        }
+        const trimmedProgram = program_name.trim();
+        const trimmedCurriculum = curriculum_name.trim();
+
+        const { db, sanitizeDocId } = require('../config/firestore');
+        const resolved = await resolveProgramDoc(db, sanitizeDocId, trimmedProgram);
+        const currentActive = String(resolved.data.activeCurriculum || 'Default Curriculum').trim() || 'Default Curriculum';
+        if (trimmedCurriculum === currentActive) {
+            return res.status(400).json({ error: 'Cannot delete the currently active curriculum. Switch to another active curriculum first.' });
+        }
+
+        const curriculums = (resolved.data.curriculums && typeof resolved.data.curriculums === 'object' && !Array.isArray(resolved.data.curriculums))
+            ? { ...resolved.data.curriculums }
+            : {};
+        if (!(trimmedCurriculum in curriculums)) {
+            return res.status(404).json({ error: `Curriculum "${trimmedCurriculum}" not found.` });
+        }
+        delete curriculums[trimmedCurriculum];
+
+        await resolved.ref.set({
+            name: trimmedProgram,
+            sections: resolved.data.sections || [],
+            activeCurriculum: currentActive,
+            curriculums,
+            subjects: curriculums[currentActive] || resolved.data.subjects || []
+        }, { merge: true });
+
+        await logAuditEvent(req, {
+            action: 'CURRICULUM_DELETED',
+            category: 'Program Resources',
+            target: `${trimmedProgram} — ${trimmedCurriculum}`,
+            details: `Deleted non-active curriculum "${trimmedCurriculum}" from ${trimmedProgram}.`
+        });
+
+        res.json({ success: true, program: trimmedProgram, deletedCurriculum: trimmedCurriculum });
+    } catch (err) {
+        console.error('Delete program curriculum error:', err);
+        res.status(500).json({ error: err.message || 'Failed to delete curriculum version' });
     }
 };
 

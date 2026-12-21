@@ -255,17 +255,33 @@ async function loadFileClassificationsMap() {
     return map;
 }
 
-async function saveFileClassificationEntry(filename, classification, updatedBy = 'Academic Head') {
+async function saveFileClassificationEntry(filename, classification, updatedBy = 'Academic Head', extraMeta = {}) {
     const safeName = path.basename(String(filename || ''));
     const dir = path.join(__dirname, 'System_content_info');
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 
     const meta = FILE_CLASSIFICATIONS[classification] || FILE_CLASSIFICATIONS.course_curriculum;
     const map = await loadFileClassificationsMap();
+    const prev = map[safeName] || {};
+    const targetProgram = classification === 'course_curriculum'
+        ? (String(extraMeta.targetProgram ?? prev.targetProgram ?? 'All').trim() || 'All')
+        : '';
+    const curriculumName = classification === 'course_curriculum'
+        ? (String(extraMeta.curriculumName ?? prev.curriculumName ?? 'Default Curriculum').trim() || 'Default Curriculum')
+        : '';
+    const setAsActiveCurriculum = classification === 'course_curriculum'
+        ? (extraMeta.setAsActiveCurriculum !== undefined
+            ? Boolean(extraMeta.setAsActiveCurriculum)
+            : (prev.setAsActiveCurriculum !== undefined ? Boolean(prev.setAsActiveCurriculum) : true))
+        : false;
+
     const entry = {
         classification,
         targetModule: meta.targetModule,
         targetHref: meta.targetHref,
+        targetProgram,
+        curriculumName,
+        setAsActiveCurriculum,
         transmissionStatus: meta.syncsDb ? 'pending' : 'archived',
         transmitted: false,
         transmittedAt: '',
@@ -306,6 +322,10 @@ async function saveFileTransmissionsBatch(perFileTransmissionMap) {
             classification: info.classification,
             targetModule: info.targetModule,
             targetHref: info.targetHref,
+            targetProgram: info.targetProgram !== undefined ? info.targetProgram : (existing.targetProgram || ''),
+            curriculumName: info.curriculumName !== undefined ? info.curriculumName : (existing.curriculumName || ''),
+            setAsActiveCurriculum: info.setAsActiveCurriculum !== undefined ? Boolean(info.setAsActiveCurriculum) : Boolean(existing.setAsActiveCurriculum),
+            affectedPrograms: Array.isArray(info.affectedPrograms) ? info.affectedPrograms : (existing.affectedPrograms || []),
             transmissionStatus: info.transmissionStatus,
             transmitted: Boolean(info.transmitted),
             transmittedAt: info.transmitted ? nowIso : (existing.transmittedAt || ''),
@@ -377,6 +397,10 @@ app.get('/api/system-files', verifyToken, requireAcademicHead, async (req, res) 
                     syncsDb: Boolean(meta.syncsDb),
                     targetModule: savedEntry.targetModule || meta.targetModule,
                     targetHref: savedEntry.targetHref || meta.targetHref,
+                    targetProgram: savedEntry.targetProgram || (classification === 'course_curriculum' ? 'All' : ''),
+                    curriculumName: savedEntry.curriculumName || (classification === 'course_curriculum' ? 'Default Curriculum' : ''),
+                    setAsActiveCurriculum: savedEntry.setAsActiveCurriculum !== undefined ? Boolean(savedEntry.setAsActiveCurriculum) : (classification === 'course_curriculum'),
+                    affectedPrograms: Array.isArray(savedEntry.affectedPrograms) ? savedEntry.affectedPrograms : [],
                     transmitted: Boolean(savedEntry.transmitted),
                     transmissionStatus: savedEntry.transmissionStatus || defaultStatus,
                     transmittedAt: savedEntry.transmittedAt || '',
@@ -467,14 +491,27 @@ app.post('/api/upload-system-file', heavyOpsRateLimiter, verifyToken, requireAca
         }
 
         const savedFilename = req.file.filename || req.file.originalname;
-        await saveFileClassificationEntry(savedFilename, rawClassification, req.user?.username || 'Academic Head');
+        const targetProgram = String(req.body?.targetProgram || 'All').trim() || 'All';
+        const curriculumName = String(req.body?.curriculumName || 'Default Curriculum').trim() || 'Default Curriculum';
+        const rawSetActive = req.body?.setAsActiveCurriculum;
+        const setAsActiveCurriculum = rawSetActive === undefined ? true : (rawSetActive === true || String(rawSetActive).toLowerCase() === 'true' || String(rawSetActive) === '1');
+
+        const savedEntry = await saveFileClassificationEntry(
+            savedFilename,
+            rawClassification,
+            req.user?.username || 'Academic Head',
+            { targetProgram, curriculumName, setAsActiveCurriculum }
+        );
         const classLabel = FILE_CLASSIFICATIONS[rawClassification]?.label || rawClassification;
+        const currDetail = rawClassification === 'course_curriculum'
+            ? ` | Curriculum: "${savedEntry.curriculumName}" | Target Program: ${savedEntry.targetProgram}${savedEntry.setAsActiveCurriculum ? ' (Set Active)' : ''}`
+            : '';
 
         await logAuditEvent(req, {
             action: 'FILE_UPLOADED',
             category: 'File Management',
             target: savedFilename,
-            details: `Validated & uploaded [${classLabel}] spreadsheet (${(req.file.size / 1024).toFixed(1)} KB, ${validation.sheetCount} sheet(s)) to System_content_info/.`,
+            details: `Validated & uploaded [${classLabel}] spreadsheet (${(req.file.size / 1024).toFixed(1)} KB, ${validation.sheetCount} sheet(s)) to System_content_info/.${currDetail}`,
             status: 'success'
         });
         res.json({
@@ -484,6 +521,9 @@ app.post('/api/upload-system-file', heavyOpsRateLimiter, verifyToken, requireAca
             classificationLabel: classLabel,
             targetModule: FILE_CLASSIFICATIONS[rawClassification]?.targetModule || 'Program Resources',
             targetHref: FILE_CLASSIFICATIONS[rawClassification]?.targetHref || 'program-resources.html',
+            targetProgram: savedEntry.targetProgram,
+            curriculumName: savedEntry.curriculumName,
+            setAsActiveCurriculum: savedEntry.setAsActiveCurriculum,
             syncsDb: Boolean(FILE_CLASSIFICATIONS[rawClassification]?.syncsDb),
             sheetCount: validation.sheetCount
         });
@@ -508,14 +548,22 @@ const handleUpdateFileClassification = async (req, res) => {
             return res.status(404).json({ error: 'File not found in System_content_info/' });
         }
 
-        const entry = await saveFileClassificationEntry(safeFilename, rawClassification, req.user?.username || 'Academic Head');
+        const extraMeta = {};
+        if (req.body?.targetProgram !== undefined) extraMeta.targetProgram = String(req.body.targetProgram).trim() || 'All';
+        if (req.body?.curriculumName !== undefined) extraMeta.curriculumName = String(req.body.curriculumName).trim() || 'Default Curriculum';
+        if (req.body?.setAsActiveCurriculum !== undefined) {
+            const v = req.body.setAsActiveCurriculum;
+            extraMeta.setAsActiveCurriculum = (v === true || String(v).toLowerCase() === 'true' || String(v) === '1');
+        }
+
+        const entry = await saveFileClassificationEntry(safeFilename, rawClassification, req.user?.username || 'Academic Head', extraMeta);
         const meta = FILE_CLASSIFICATIONS[rawClassification];
 
         await logAuditEvent(req, {
             action: 'FILE_CLASSIFICATION_UPDATED',
             category: 'File Management',
             target: safeFilename,
-            details: `Updated file classification of "${safeFilename}" to "${meta.label}" (Target: ${meta.targetModule}).`,
+            details: `Updated file classification of "${safeFilename}" to "${meta.label}" (Target: ${meta.targetModule}${rawClassification === 'course_curriculum' ? `, Curriculum: ${entry.curriculumName}, Program: ${entry.targetProgram}` : ''}).`,
             status: 'success'
         });
 
@@ -526,6 +574,9 @@ const handleUpdateFileClassification = async (req, res) => {
             classificationLabel: meta.label,
             targetModule: meta.targetModule,
             targetHref: meta.targetHref,
+            targetProgram: entry.targetProgram,
+            curriculumName: entry.curriculumName,
+            setAsActiveCurriculum: entry.setAsActiveCurriculum,
             transmissionStatus: entry.transmissionStatus,
             transmitted: false,
             transmittedSummary: entry.transmittedSummary,
@@ -934,8 +985,20 @@ app.post('/api/scan-system-files', heavyOpsRateLimiter, verifyToken, requireAcad
             return 'General Education';
         };
 
+        // Track per-program curriculum versions (supports New vs. Old curricula per program)
+        const curriculumsByProgram = {};
+        const curriculumSubjectKeysSet = new Set();
+        const desiredActiveCurriculum = {};
+
         for (const file of curriculumFiles) {
-            const beforeSubs = subjectsToInsert.length;
+            const savedMeta = classMap[file] || {};
+            const overrideProgram = (savedMeta.targetProgram && String(savedMeta.targetProgram).trim() !== '' && String(savedMeta.targetProgram).trim() !== 'All')
+                ? String(savedMeta.targetProgram).trim()
+                : '';
+            const currName = String(savedMeta.curriculumName || 'Default Curriculum').trim() || 'Default Curriculum';
+            const makeActive = savedMeta.setAsActiveCurriculum !== undefined ? Boolean(savedMeta.setAsActiveCurriculum) : true;
+            const affectedProgramsForFile = new Set();
+            let addedSubsForFile = 0;
             const beforeSecs = sectionsToInsert.length;
             const workbook = xlsx.readFile(path.join(dir, file), { cellStyles: false, cellHTML: false, cellFormula: false });
             let fileDefaultSemester = '1st Semester';
@@ -953,7 +1016,7 @@ app.post('/api/scan-system-files', heavyOpsRateLimiter, verifyToken, requireAcad
                 const rows = xlsx.utils.sheet_to_json(sheet, { header: 1, blankrows: false, defval: '' });
                 if (rows.length < 2) continue;
 
-                let currentProgram = mapProgramFromText(sheetName);
+                let currentProgram = overrideProgram || mapProgramFromText(sheetName);
                 let currentSemester = fileDefaultSemester;
                 let currentYear = '1st Year';
                 const isBridgingSheet = sheetName.toUpperCase().includes('BRIDGING');
@@ -971,7 +1034,7 @@ app.post('/api/scan-system-files', heavyOpsRateLimiter, verifyToken, requireAcad
                         const cellStr = normalizeCell(cell);
                         if (!cellStr) return;
 
-                        if (cellStr.toUpperCase().includes('BACHELOR OF SCIENCE') || cellStr.toUpperCase().includes('DEPARTMENT')) {
+                        if (!overrideProgram && (cellStr.toUpperCase().includes('BACHELOR OF SCIENCE') || cellStr.toUpperCase().includes('DEPARTMENT'))) {
                             currentProgram = mapProgramFromText(cellStr);
                         }
                         if (cellStr.toLowerCase().includes('first semester')) currentSemester = '1st Semester';
@@ -1025,11 +1088,11 @@ app.post('/api/scan-system-files', heavyOpsRateLimiter, verifyToken, requireAcad
                     if (rowText.toLowerCase().includes('third year')) { currentYear = '3rd Year'; continue; }
                     if (rowText.toLowerCase().includes('fourth year')) { currentYear = '4th Year'; continue; }
                     if (rowText.toUpperCase().includes('BACHELOR OF SCIENCE')) {
-                        currentProgram = mapProgramFromText(rowText);
+                        if (!overrideProgram) currentProgram = mapProgramFromText(rowText);
                         continue;
                     }
 
-                    if (colMapping.prog !== undefined && row[colMapping.prog]) {
+                    if (!overrideProgram && colMapping.prog !== undefined && row[colMapping.prog]) {
                         currentProgram = mapProgramFromText(normalizeCell(row[colMapping.prog]));
                     }
                     if (colMapping.year !== undefined && row[colMapping.year]) {
@@ -1052,11 +1115,13 @@ app.post('/api/scan-system-files', heavyOpsRateLimiter, verifyToken, requireAcad
                     const sectionName = colMapping.sec !== undefined ? normalizeCell(row[colMapping.sec]) : '';
                     if (sectionName) {
                         const secPrefix = sectionName.split(' ')[0].toUpperCase().trim();
-                        let secProg = currentProgram;
-                        if (secPrefix.startsWith('BSIT')) secProg = 'Information Technology';
-                        else if (secPrefix.startsWith('BSCP') || secPrefix.startsWith('BSCPE')) secProg = 'Computer Engineering';
-                        else if (secPrefix.startsWith('BSHM')) secProg = 'Hospitality Management';
-                        else if (secPrefix.startsWith('BSOA')) secProg = 'Office Administration';
+                        let secProg = overrideProgram || currentProgram;
+                        if (!overrideProgram) {
+                            if (secPrefix.startsWith('BSIT')) secProg = 'Information Technology';
+                            else if (secPrefix.startsWith('BSCP') || secPrefix.startsWith('BSCPE')) secProg = 'Computer Engineering';
+                            else if (secPrefix.startsWith('BSHM')) secProg = 'Hospitality Management';
+                            else if (secPrefix.startsWith('BSOA')) secProg = 'Office Administration';
+                        }
 
                         const sectionKey = `${secProg}::${sectionName}`;
                         if (!sectionKeysSet.has(sectionKey)) {
@@ -1065,33 +1130,52 @@ app.post('/api/scan-system-files', heavyOpsRateLimiter, verifyToken, requireAcad
                         }
                     }
 
+                    const subjectRecord = {
+                        program_name: currentProgram,
+                        year_level: currentYear,
+                        semester: currentSemester,
+                        subject_name: subjectName,
+                        lec_units: lecVal,
+                        lab_units: labVal,
+                        units: unitsVal,
+                        is_bridging: isBridgingSheet ? 1 : 0
+                    };
+
+                    const currSubKey = `${currentProgram}::${currName}::${currentYear}::${currentSemester}::${subjectName}`;
+                    if (!curriculumSubjectKeysSet.has(currSubKey)) {
+                        if (!curriculumsByProgram[currentProgram]) curriculumsByProgram[currentProgram] = {};
+                        if (!curriculumsByProgram[currentProgram][currName]) curriculumsByProgram[currentProgram][currName] = [];
+                        curriculumsByProgram[currentProgram][currName].push(subjectRecord);
+                        curriculumSubjectKeysSet.add(currSubKey);
+                        affectedProgramsForFile.add(currentProgram);
+                        addedSubsForFile++;
+                        if (makeActive) {
+                            desiredActiveCurriculum[currentProgram] = currName;
+                        }
+                    }
+
                     const subjectKey = `${currentProgram}::${currentYear}::${currentSemester}::${subjectName}`;
                     if (!subjectKeysSet.has(subjectKey)) {
-                        subjectsToInsert.push({
-                            program_name: currentProgram,
-                            year_level: currentYear,
-                            semester: currentSemester,
-                            subject_name: subjectName,
-                            lec_units: lecVal,
-                            lab_units: labVal,
-                            units: unitsVal,
-                            is_bridging: isBridgingSheet ? 1 : 0
-                        });
+                        subjectsToInsert.push(subjectRecord);
                         subjectKeysSet.add(subjectKey);
                     }
                 }
             }
-            const addedSubs = subjectsToInsert.length - beforeSubs;
             const addedSecs = sectionsToInsert.length - beforeSecs;
-            const totalAdded = addedSubs + addedSecs;
+            const totalAdded = addedSubsForFile + addedSecs;
+            const affectedArr = Array.from(affectedProgramsForFile);
             perFileTransmissions[file] = {
                 classification: 'course_curriculum',
                 targetModule: FILE_CLASSIFICATIONS.course_curriculum.targetModule,
                 targetHref: FILE_CLASSIFICATIONS.course_curriculum.targetHref,
+                targetProgram: overrideProgram || 'All',
+                curriculumName: currName,
+                setAsActiveCurriculum: makeActive,
+                affectedPrograms: affectedArr,
                 transmissionStatus: totalAdded > 0 ? 'transmitted' : 'no_records',
                 transmitted: totalAdded > 0,
                 transmittedSummary: totalAdded > 0
-                    ? `${addedSubs} subject(s)${addedSecs > 0 ? `, ${addedSecs} section(s)` : ''} transmitted`
+                    ? `${addedSubsForFile} subject(s) -> "${currName}"${overrideProgram ? ` (${overrideProgram})` : ''}${addedSecs > 0 ? `, ${addedSecs} section(s)` : ''}${makeActive ? ' [Active]' : ''}`
                     : 'No curriculum rows detected'
             };
         }
@@ -1245,25 +1329,59 @@ app.post('/api/scan-system-files', heavyOpsRateLimiter, verifyToken, requireAcad
                 });
             }
 
-            // 3. Sync Programs, Sections, and Subjects
+            // 3. Sync Programs, Sections, and Versioned Curriculums (Preserves Old/New curricula per program)
             const programNamesSet = new Set(standardPrograms.map(p => p.name));
             sectionsToInsert.forEach(s => { if (s.program_name) programNamesSet.add(s.program_name); });
             subjectsToInsert.forEach(s => { if (s.program_name) programNamesSet.add(s.program_name); });
+            Object.keys(curriculumsByProgram).forEach(p => programNamesSet.add(p));
+
+            const existingProgramsSnap = await db.collection('programs').get();
+            const existingProgramsById = {};
+            existingProgramsSnap.docs.forEach(doc => {
+                existingProgramsById[doc.id] = doc.data() || {};
+            });
 
             for (const progName of programNamesSet) {
+                const docId = sanitizeDocId(progName);
+                const existingData = existingProgramsById[docId] || {};
                 const payload = { name: progName };
                 if (sectionsToInsert.length > 0) {
-                    payload.sections = sectionsToInsert
+                    const matchedSecs = sectionsToInsert
                         .filter(s => s.program_name === progName)
                         .map(s => s.section_name);
+                    if (matchedSecs.length > 0 || !Array.isArray(existingData.sections)) {
+                        payload.sections = matchedSecs;
+                    }
                 }
-                if (subjectsToInsert.length > 0) {
-                    payload.subjects = subjectsToInsert
-                        .filter(s => s.program_name === progName);
+
+                const incomingCurrs = curriculumsByProgram[progName];
+                if (incomingCurrs && Object.keys(incomingCurrs).length > 0) {
+                    const mergedCurrs = {};
+                    if (existingData.curriculums && typeof existingData.curriculums === 'object' && Object.keys(existingData.curriculums).length > 0) {
+                        for (const [cName, cSubs] of Object.entries(existingData.curriculums)) {
+                            if (Array.isArray(cSubs)) mergedCurrs[cName] = cSubs;
+                        }
+                    } else if (Array.isArray(existingData.subjects) && existingData.subjects.length > 0) {
+                        const prevActive = String(existingData.activeCurriculum || 'Default Curriculum').trim() || 'Default Curriculum';
+                        mergedCurrs[prevActive] = existingData.subjects;
+                    }
+
+                    for (const [cName, cSubs] of Object.entries(incomingCurrs)) {
+                        mergedCurrs[cName] = cSubs;
+                    }
+
+                    const nextActive = desiredActiveCurriculum[progName]
+                        || (existingData.activeCurriculum && mergedCurrs[existingData.activeCurriculum] ? existingData.activeCurriculum : null)
+                        || Object.keys(mergedCurrs)[0]
+                        || 'Default Curriculum';
+
+                    payload.curriculums = mergedCurrs;
+                    payload.activeCurriculum = nextActive;
+                    payload.subjects = mergedCurrs[nextActive] || [];
                 }
                 fsOps.push({
                     type: 'set',
-                    ref: db.collection('programs').doc(sanitizeDocId(progName)),
+                    ref: db.collection('programs').doc(docId),
                     data: payload,
                     options: { merge: true }
                 });

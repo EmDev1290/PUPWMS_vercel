@@ -437,8 +437,11 @@ function renderTimetableGrid() {
     if (!container) return;
 
     const SLOT_HEIGHT = 40;
-    // Exclude 09:00 PM since it is the end of the last slot (starts at 8:30 PM)
-    const rowsTimes = TimeStarts.filter(t => t !== '09:00 PM');
+    // Strictly 07:30 AM to 09:00 PM (last 30-min slot starts at 08:30 PM and ends at 09:00 PM)
+    const rowsTimes = TimeStarts.filter(t => {
+        const mins = parseTimeStr(t);
+        return mins >= 450 && mins < 1260;
+    });
     const selectedProfName = document.getElementById('ld-prof')?.value;
     const selectedProfessor = facultyRegistry.find(f => f.name === selectedProfName);
 
@@ -453,9 +456,13 @@ function renderTimetableGrid() {
 
     // Render Time slots and Day cells
     rowsTimes.forEach((startStr) => {
+        const endStr = formatTime(parseTimeStr(startStr) + 30);
         gridHtml += `
             <div class="grid grid-cols-[80px_repeat(7,minmax(0,1fr))] border-b border-slate-100 h-10 select-none relative z-0">
-                <div class="p-2 border-r border-slate-200 bg-slate-50 text-[10px] font-bold text-slate-500 text-center w-[80px] flex items-center justify-center sticky left-0 z-20">${startStr}</div>
+                <div class="px-1 py-0.5 border-r border-slate-200 bg-slate-50 text-[9px] leading-tight font-bold text-slate-600 text-center w-[80px] flex flex-col items-center justify-center sticky left-0 z-20">
+                    <span>${startStr}</span>
+                    <span class="text-[8px] font-medium text-slate-400">${endStr}</span>
+                </div>
                 ${Days.map(day => {
             const isPreferred = selectedProfessor && selectedProfessor.preferredTimes && isPreferredCalendarSlot(day, startStr, selectedProfessor.preferredTimes);
             const isSelectedCell = !currentLoadEditId && selectedDay === day && selectedTime === startStr;
@@ -490,8 +497,8 @@ function renderTimetableGrid() {
             if (dayIndex === -1) return;
 
             const target = parseTimeRange(load.time);
-            // Calculate slots from 07:00 AM (420 mins)
-            const startOffsetSlot = (target.start - 420) / 30;
+            // Calculate slots from 07:30 AM (450 mins)
+            const startOffsetSlot = (target.start - 450) / 30;
             const durationSlots = (target.end - target.start) / 30;
 
             const top = startOffsetSlot * SLOT_HEIGHT + 2;
@@ -719,8 +726,8 @@ async function saveLoad() {
     const startMinutes = parseTimeStr(selectedTime);
     const endMinutes = startMinutes + Math.round(units * 60);
 
-    if (endMinutes > 1440) {
-        showBanner('Workload extends past midnight!', 'error');
+    if (startMinutes < 450 || endMinutes > 1260) {
+        showBanner('Schedules must stay within 07:30 AM to 09:00 PM!', 'error');
         return;
     }
 

@@ -159,6 +159,48 @@
                             </div>
                         </div>
 
+                        <!-- Course Curriculum Version Options (shown only when Course Curriculum is selected) -->
+                        <div id="upload-curriculum-options"
+                            class="hidden rounded-2xl border border-indigo-200 bg-indigo-50/60 p-3.5 space-y-3">
+                            <div class="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-indigo-800">
+                                <i data-lucide="git-branch" class="w-3.5 h-3.5"></i>
+                                <span>Course Curriculum Version Setup</span>
+                            </div>
+                            <div>
+                                <label for="upload-curriculum-program"
+                                    class="block text-[10px] font-bold text-slate-600 uppercase tracking-wider mb-1">
+                                    Target Program
+                                </label>
+                                <select id="upload-curriculum-program"
+                                    class="w-full rounded-xl border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-400/30">
+                                    <option value="All">All Programs (Auto-detect from sheets)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label for="upload-curriculum-preset"
+                                    class="block text-[10px] font-bold text-slate-600 uppercase tracking-wider mb-1">
+                                    Curriculum Version
+                                </label>
+                                <select id="upload-curriculum-preset" onchange="handleCurriculumPresetChange()"
+                                    class="w-full rounded-xl border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-400/30">
+                                    <option value="New Curriculum">New Curriculum</option>
+                                    <option value="Old Curriculum">Old Curriculum</option>
+                                    <option value="Default Curriculum">Default Curriculum</option>
+                                    <option value="__custom__">Custom Curriculum Name...</option>
+                                </select>
+                                <input id="upload-curriculum-custom-name" type="text"
+                                    placeholder="e.g. New Curriculum (2025)"
+                                    class="hidden mt-2 w-full rounded-xl border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-400/30" />
+                            </div>
+                            <label class="flex items-start gap-2 cursor-pointer select-none">
+                                <input id="upload-curriculum-set-active" type="checkbox" checked
+                                    class="mt-0.5 rounded border-indigo-300 text-[#7f0000] focus:ring-[#7f0000]" />
+                                <span class="text-[11px] font-semibold text-indigo-950 leading-snug">
+                                    Set as Active Curriculum for the program upon upload &amp; sync
+                                </span>
+                            </label>
+                        </div>
+
                         <div id="file-dropzone"
                             class="border-2 border-dashed border-slate-200 rounded-2xl p-5 text-center cursor-pointer hover:border-red-400 hover:bg-red-50/10 transition-all">
                             <input type="file" id="file-input" class="hidden" accept=".xlsx,.ods" />
@@ -340,6 +382,7 @@
                             <option value="1">1st Semester</option>
                             <option value="2">2nd Semester</option>
                             <option value="3">Summer Term</option>
+                            <option value="Bridging">Bridging</option>
                         </select>
                     </div>
                     <div>
@@ -404,8 +447,7 @@
                             <div class="min-w-0">
                                 <div class="text-xs font-bold text-slate-800 group-hover:text-emerald-900 truncate">
                                     Course Curriculum &amp; Offerings</div>
-                                <div class="text-[11px] text-slate-400 mt-0.5">All programs, Lec/Lab hours &amp;
-                                    schedules</div>
+                                <div class="text-[11px] text-slate-400 mt-0.5">Filtered by selected Academic Year &amp; Semester</div>
                             </div>
                             <i data-lucide="download"
                                 class="w-4 h-4 text-slate-400 group-hover:text-emerald-700 flex-shrink-0"></i>
@@ -473,12 +515,12 @@
 
     <!-- Standard JS files -->
     <script src="../JS/tempDatabase.js"></script>
-    <script src="../JS/app.common.js?v=20261212-sec8"></script>
+    <script src="../JS/app.common.js?v=20261221-curr"></script>
     <script src="../JS/app.security-ops.js?v=20261212-sec8"></script>
     <script src="../JS/app.modal.js?v=20261202-rt-sync"></script>
     <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-    <script src="../JS/app.excel-export.js?v=20261212-sec1"></script>
+    <script src="../JS/app.excel-export.js?v=20261221-curr"></script>
 
     <!-- Local Page Controller Module -->
     <script>
@@ -535,6 +577,48 @@
                 const loadCount = Array.isArray(State.db.loads) ? State.db.loads.length : 0;
                 summaryEl.textContent = `${profCount} Faculty · ${progCount} Programs · ${loadCount} Scheduled Loads`;
             }
+
+            populateCurriculumProgramOptions();
+        }
+
+        function populateCurriculumProgramOptions() {
+            const progSelect = document.getElementById('upload-curriculum-program');
+            if (!progSelect) return;
+            const prevVal = progSelect.value || 'All';
+            const programs = Object.keys(window.State?.db?.programs || {});
+            const list = programs.length ? programs : [
+                'Information Technology',
+                'Computer Engineering',
+                'Hospitality Management',
+                'Office Administration',
+                'General Education'
+            ];
+            progSelect.innerHTML = `<option value="All">All Programs (Auto-detect from sheets)</option>` +
+                list.map(p => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+            if (prevVal === 'All' || list.includes(prevVal)) {
+                progSelect.value = prevVal;
+            }
+        }
+
+        function handleCurriculumPresetChange() {
+            const preset = document.getElementById('upload-curriculum-preset')?.value || 'New Curriculum';
+            const customInput = document.getElementById('upload-curriculum-custom-name');
+            if (!customInput) return;
+            if (preset === '__custom__') {
+                customInput.classList.remove('hidden');
+                customInput.focus();
+            } else {
+                customInput.classList.add('hidden');
+            }
+        }
+
+        function getSelectedUploadCurriculumOptions() {
+            const targetProgram = document.getElementById('upload-curriculum-program')?.value || 'All';
+            const preset = document.getElementById('upload-curriculum-preset')?.value || 'New Curriculum';
+            const customVal = document.getElementById('upload-curriculum-custom-name')?.value?.trim() || '';
+            const curriculumName = preset === '__custom__' ? (customVal || 'Custom Curriculum') : preset;
+            const setAsActiveCurriculum = Boolean(document.getElementById('upload-curriculum-set-active')?.checked);
+            return { targetProgram, curriculumName, setAsActiveCurriculum };
         }
 
         async function parseApiJson(res) {
@@ -583,8 +667,17 @@
             const hint = document.getElementById('upload-classification-hint');
             const targetPill = document.getElementById('upload-target-module-pill');
             const targetText = document.getElementById('upload-target-module-text');
+            const currBox = document.getElementById('upload-curriculum-options');
             if (!select || !hint) return;
             const val = select.value;
+            if (currBox) {
+                if (val === 'course_curriculum') {
+                    populateCurriculumProgramOptions();
+                    currBox.classList.remove('hidden');
+                } else {
+                    currBox.classList.add('hidden');
+                }
+            }
             if (!val) {
                 hint.textContent = 'Choose what type of system record this spreadsheet contains before importing.';
                 hint.className = 'text-[11px] text-slate-400 mt-1.5 leading-snug';
@@ -612,6 +705,31 @@
             const safeSummary = typeof escapeHtml === 'function' ? escapeHtml(summary) : summary;
             const timeLabel = file.transmittedAt ? new Date(file.transmittedAt).toLocaleString() : '';
 
+            let curriculumExtraHtml = '';
+            if (meta.value === 'course_curriculum') {
+                const cName = file.curriculumName || 'Default Curriculum';
+                const tProg = file.targetProgram || 'All';
+                const safeCurr = typeof escapeHtml === 'function' ? escapeHtml(cName) : cName;
+                const safeProg = typeof escapeHtml === 'function' ? escapeHtml(tProg) : tProg;
+                const safeFname = typeof escapeHtml === 'function' ? escapeHtml(file.name) : file.name;
+                const targetProgList = (tProg && tProg !== 'All')
+                    ? [tProg]
+                    : (Array.isArray(file.affectedPrograms) && file.affectedPrograms.length ? file.affectedPrograms : []);
+                const alreadyActive = targetProgList.length > 0 && targetProgList.every(p => window.State?.db?.programs?.[p]?.activeCurriculum === cName);
+
+                curriculumExtraHtml = `
+                    <div class="flex items-center gap-1.5 flex-wrap pt-0.5">
+                        <span class="inline-flex items-center gap-1 rounded-md bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 text-[10px] font-bold text-indigo-800">
+                            <i data-lucide="git-branch" class="w-2.5 h-2.5"></i> ${safeCurr}
+                        </span>
+                        <span class="text-[10px] font-medium text-slate-500">${tProg === 'All' ? 'All Programs' : safeProg}</span>
+                        ${status === 'transmitted' ? (alreadyActive
+                            ? `<span class="inline-flex items-center gap-0.5 rounded-md bg-emerald-100 text-emerald-800 px-1.5 py-0.5 text-[10px] font-bold">Active</span>`
+                            : `<button type="button" data-activate-curr-file="${safeFname}" class="inline-flex items-center gap-1 rounded-md bg-[#7f0000] hover:bg-[#660000] text-white px-2 py-0.5 text-[10px] font-bold transition">Set as Active</button>`) : ''}
+                    </div>
+                `;
+            }
+
             if (status === 'transmitted') {
                 return `
                     <div class="space-y-1">
@@ -621,6 +739,7 @@
                             </span>
                             <a href="${targetHref}" class="text-[11px] font-bold text-[#7f0000] hover:underline">${safeModule}</a>
                         </div>
+                        ${curriculumExtraHtml}
                         <p class="text-[10px] text-slate-500 leading-tight">${safeSummary}${timeLabel ? ` · ${timeLabel}` : ''}</p>
                     </div>
                 `;
@@ -635,6 +754,7 @@
                             </span>
                             <a href="${targetHref}" class="text-[11px] font-semibold text-slate-700 hover:underline">${safeModule}</a>
                         </div>
+                        ${curriculumExtraHtml}
                         <p class="text-[10px] text-rose-600 leading-tight">${safeSummary}</p>
                     </div>
                 `;
@@ -662,6 +782,7 @@
                         </span>
                         <a href="${targetHref}" class="text-[11px] font-bold text-slate-800 hover:underline">${safeModule}</a>
                     </div>
+                    ${curriculumExtraHtml}
                     <p class="text-[10px] text-slate-400 leading-tight">${safeSummary}</p>
                 </div>
             `;
@@ -741,6 +862,9 @@
             tbody.querySelectorAll('[data-classify-file]').forEach(sel => {
                 sel.addEventListener('change', () => updateFileClassification(sel.getAttribute('data-classify-file'), sel.value));
             });
+            tbody.querySelectorAll('[data-activate-curr-file]').forEach(btn => {
+                btn.addEventListener('click', () => activateCurriculumFromFile(btn.getAttribute('data-activate-curr-file')));
+            });
             tbody.querySelectorAll('[data-download-file]').forEach(btn => {
                 btn.addEventListener('click', () => downloadOldFile(btn.getAttribute('data-download-file')));
             });
@@ -748,6 +872,48 @@
                 btn.addEventListener('click', () => deleteFile(btn.getAttribute('data-delete-file')));
             });
             if (typeof lucide !== 'undefined') lucide.createIcons();
+        }
+
+        async function activateCurriculumFromFile(filename) {
+            const file = (window._cachedSystemFiles || []).find(f => f.name === filename);
+            if (!file) return;
+            const currName = file.curriculumName || 'Default Curriculum';
+            const targets = (file.targetProgram && file.targetProgram !== 'All')
+                ? [file.targetProgram]
+                : (Array.isArray(file.affectedPrograms) && file.affectedPrograms.length
+                    ? file.affectedPrograms
+                    : Object.keys(window.State?.db?.programs || {}));
+
+            if (!targets.length) {
+                showBanner('No target program found for this curriculum file. Please sync the database first.', 'error');
+                return;
+            }
+
+            try {
+                let updatedCount = 0;
+                for (const progName of targets) {
+                    const res = await fetch('/api/programs/active-curriculum', {
+                        method: 'PATCH',
+                        headers: getFileApiHeaders(true),
+                        body: JSON.stringify({ program_name: progName, curriculum_name: currName })
+                    });
+                    const data = await parseApiJson(res);
+                    if (res.ok && data.success) {
+                        updatedCount++;
+                    }
+                }
+                if (updatedCount > 0) {
+                    if (typeof loadSavedState === 'function') await loadSavedState();
+                    if (typeof persistState === 'function') await persistState();
+                    renderFilesDirectoryTable();
+                    showBanner(`Set "${currName}" as the Active Curriculum for ${targets.join(', ')}.`, 'success');
+                } else {
+                    showBanner(`Could not activate "${currName}". Please run "Scan and Sync Database" first so its subjects are saved.`, 'error');
+                }
+            } catch (err) {
+                console.error('Activate curriculum error:', err);
+                showBanner(`Failed to activate curriculum: ${err.message || 'Server error'}`, 'error');
+            }
         }
 
         async function updateFileClassification(filename, classification) {
@@ -1087,7 +1253,7 @@
                 showBanner('Please select a File Classification before uploading.', 'error');
                 if (classSelect) {
                     classSelect.focus();
-              Select.classList.add('border-red-500', 'ring-2', 'ring-red-200');
+                    classSelect.classList.add('border-red-500', 'ring-2', 'ring-red-200');
                     setTimeout(() => classSelect.classList.remove('border-red-500', 'ring-2', 'ring-red-200'), 2000);
                 }
                 return;
@@ -1110,6 +1276,18 @@
 
             const formData = new FormData();
             formData.append('classification', classification);
+            if (classification === 'course_curriculum') {
+                const currOpts = getSelectedUploadCurriculumOptions();
+                if (!currOpts.curriculumName) {
+                    showBanner('Please enter a Curriculum Version name before uploading.', 'error');
+                    if (btn) btn.disabled = false;
+                    if (labelEl) labelEl.textContent = 'Upload & Import File';
+                    return;
+                }
+                formData.append('targetProgram', currOpts.targetProgram);
+                formData.append('curriculumName', currOpts.curriculumName);
+                formData.append('setAsActiveCurriculum', currOpts.setAsActiveCurriculum ? 'true' : 'false');
+            }
             formData.append('file', file);
 
             try {
