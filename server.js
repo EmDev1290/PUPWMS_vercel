@@ -20,18 +20,22 @@ const defaultAllowedOrigins = [
 ];
 const extraAllowedOrigins = String(process.env.ALLOWED_ORIGINS || '')
     .split(',')
-    .map(o => o.trim())
+    .map(o => o.trim().replace(/\/+$/, '').toLowerCase())
     .filter(Boolean);
-const allowedOriginsSet = new Set([...defaultAllowedOrigins, ...extraAllowedOrigins]);
+const allowedOriginsSet = new Set([
+    ...defaultAllowedOrigins.map(o => o.toLowerCase()),
+    ...extraAllowedOrigins
+]);
 
 const isAllowedOrigin = (origin) => {
     if (!origin) return true; // Same-origin navigations or server-to-server health checks
-    if (allowedOriginsSet.has(origin)) return true;
-    if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return true;
+    const normalized = String(origin).trim().replace(/\/+$/, '').toLowerCase();
+    if (allowedOriginsSet.has(normalized)) return true;
+    if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(normalized)) return true;
     return false;
 };
 
-app.use(cors({
+const corsOptions = {
     origin: (origin, callback) => {
         if (isAllowedOrigin(origin)) return callback(null, true);
         console.warn(`[SECURITY] Blocked CORS request from untrusted origin: ${origin}`);
@@ -40,8 +44,17 @@ app.use(cors({
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
     exposedHeaders: ['Content-Disposition'],
+    optionsSuccessStatus: 204,
     maxAge: 600
-}));
+};
+
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
+
+// Public lightweight health check & Render Free Tier cold-start wake-up endpoint
+app.get('/api/health', (req, res) => {
+    res.json({ ok: true, service: 'pup-pq-scheduler', uptimeSeconds: Math.round(process.uptime()) });
+});
 
 // 2. Enforce HTTPS in Production + Security Headers (HSTS, Clickjacking, MIME-sniff, Referrer)
 app.use((req, res, next) => {

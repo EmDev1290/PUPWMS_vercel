@@ -838,3 +838,8 @@ function exportSecurityIncidentsCsv() {
     }
 }
 window.exportSecurityIncidentsCsv = exportSecurityIncidentsCsv;
+
+// Silently wake up Render backend on login page load to prevent cold-start preflight timeouts
+if (typeof window !== 'undefined' && typeof isLoginPagePath === 'function' && isLoginPagePath()) {
+    fetch('/api/health', { method: 'GET', cache: 'no-store' }).catch(() => { });
+}
