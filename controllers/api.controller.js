@@ -2255,16 +2255,71 @@ exports.getEmails = async (req, res) => {
     }
 };
 
+exports.getEmailConfigStatus = async (req, res) => {
+    const brevoApiKey = String(process.env.BREVO_API_KEY || '').trim();
+    const resendApiKey = String(process.env.RESEND_API_KEY || '').trim();
+    const sendgridApiKey = String(process.env.SENDGRID_API_KEY || '').trim();
+    const smtpUser = String(process.env.SMTP_USER || '').trim();
+    const smtpPass = String(process.env.SMTP_PASS || '').trim();
+    const isRender = Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL);
+
+    let provider = 'none';
+    let configured = false;
+    let senderEmail = '';
+    let warning = '';
+
+    if (brevoApiKey) {
+        provider = 'brevo';
+        senderEmail = String(process.env.BREVO_FROM || smtpUser || '').trim();
+        configured = Boolean(senderEmail);
+        if (!senderEmail) {
+            warning = 'BREVO_API_KEY is set, but BREVO_FROM (verified sender email) is missing in Render environment variables.';
+        }
+    } else if (resendApiKey) {
+        provider = 'resend';
+        senderEmail = String(process.env.RESEND_FROM || 'onboarding@resend.dev').trim();
+        configured = true;
+    } else if (sendgridApiKey) {
+        provider = 'sendgrid';
+        senderEmail = String(process.env.SENDGRID_FROM || smtpUser || '').trim();
+        configured = Boolean(senderEmail);
+        if (!senderEmail) {
+            warning = 'SENDGRID_API_KEY is set, but SENDGRID_FROM (verified sender email) is missing in Render environment variables.';
+        }
+    } else if (smtpUser && smtpPass) {
+        provider = 'smtp';
+        senderEmail = smtpUser;
+        configured = true;
+        if (isRender) {
+            warning = 'SMTP is configured, but Render Free Tier blocks outbound SMTP ports (465/587). Use BREVO_API_KEY or RESEND_API_KEY for direct server delivery on Render, or use 1-Click Outlook/Gmail.';
+        }
+    } else {
+        warning = isRender
+            ? 'Direct server email is not configured on Render yet. Add BREVO_API_KEY + BREVO_FROM (or RESEND_API_KEY) in Render Environment Variables, or use the 1-Click PUP Outlook / Gmail buttons below.'
+            : 'No email provider configured in .env (set BREVO_API_KEY, RESEND_API_KEY, or SMTP_USER/SMTP_PASS). You can still use the 1-Click PUP Outlook / Gmail buttons below.';
+    }
+
+    res.json({
+        configured,
+        provider,
+        senderEmail,
+        isRender,
+        warning
+    });
+};
+
 exports.createEmail = async (req, res) => {
     try {
-        const { recipient, recipient_email, recipient_name, subject, body, status } = req.body;
+        const { recipient, recipient_email, recipient_name, subject, body, status, logOnly, channel } = req.body;
         const targetEmail = (recipient_email || recipient || '').trim();
         if (!targetEmail || !isValidEmail(targetEmail) || !subject || !isText(String(subject), 255)) {
             return res.status(400).json({ error: 'Valid recipient email and subject (max 255 chars) are required' });
         }
-        if (Array.isArray(req.body.attachments) && req.body.attachments.length > 5) {
+        const rawAttachments = Array.isArray(req.body.attachments) ? req.body.attachments : [];
+        if (rawAttachments.length > 5) {
             return res.status(400).json({ error: 'Maximum of 5 attachments allowed per email dispatch' });
         }
+        const validAttachments = rawAttachments.filter(att => att && att.filename && att.content);
 
         const insertData = {
             id: Date.now(),
@@ -2278,183 +2333,198 @@ exports.createEmail = async (req, res) => {
             created_at: new Date()
         };
 
-        // 1. Dispatch Email (HTTP REST API on Port 443 OR SMTP)
+        // 1. Dispatch Email (skip server send when logOnly=true from 1-Click Outlook/Gmail/Mailto)
         let delivery = { delivered: false };
 
-        const brevoApiKey = process.env.BREVO_API_KEY;
-        const resendApiKey = process.env.RESEND_API_KEY;
-        const sendgridApiKey = process.env.SENDGRID_API_KEY;
-
-        if (brevoApiKey) {
-            // Option A: Brevo HTTP API (Port 443 - Recommended for Render, 300 free emails/day)
-            try {
-                const brevoBody = {
-                    sender: {
-                        name: 'PUP PQ Academic Head',
-                        email: process.env.BREVO_FROM || process.env.SMTP_USER || ''
-                    },
-                    to: [{ email: targetEmail, name: (recipient_name || '').trim() || targetEmail }],
-                    subject: String(subject).trim(),
-                    htmlContent: body || '',
-                    attachment: (req.body.attachments || []).map(att => ({
-                        name: att.filename,
-                        content: typeof att.content === 'string' ? att.content : Buffer.from(att.content).toString('base64')
-                    }))
-                };
-
-                const brevoRes = await fetch('https://api.brevo.com/v3/smtp/email', {
-                    method: 'POST',
-                    headers: {
-                        'api-key': brevoApiKey,
-                        'Content-Type': 'application/json',
-                        'Accept': 'application/json'
-                    },
-                    body: JSON.stringify(brevoBody)
-                });
-                const brevoData = await brevoRes.json().catch(() => ({}));
-                if (brevoRes.ok) {
-                    delivery = { delivered: true, provider: 'brevo', messageId: brevoData.messageId };
-                    insertData.status = 'sent';
-                } else {
-                    throw new Error(brevoData.message || 'Brevo HTTP delivery failed');
-                }
-            } catch (brevoErr) {
-                console.warn('Brevo delivery error:', brevoErr.message);
-                delivery = { delivered: false, error: brevoErr.message };
-                insertData.status = 'failed';
-            }
-        } else if (resendApiKey) {
-            // Option B: Resend HTTP API (Port 443 - 3,000 free emails/month)
-            try {
-                const resendBody = {
-                    from: process.env.RESEND_FROM || 'PUP PQ Academic Head <onboarding@resend.dev>',
-                    to: [targetEmail],
-                    subject: String(subject).trim(),
-                    html: body || '',
-                    attachments: (req.body.attachments || []).map(att => ({
-                        filename: att.filename,
-                        content: typeof att.content === 'string' ? att.content : Buffer.from(att.content).toString('base64')
-                    }))
-                };
-
-                const resendRes = await fetch('https://api.resend.com/emails', {
-                    method: 'POST',
-                    headers: {
-                        'Authorization': `Bearer ${resendApiKey}`,
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify(resendBody)
-                });
-                const resendData = await resendRes.json().catch(() => ({}));
-                if (resendRes.ok) {
-                    delivery = { delivered: true, provider: 'resend', id: resendData.id };
-                    insertData.status = 'sent';
-                } else {
-                    throw new Error(resendData.message || 'Resend HTTP delivery failed');
-                }
-            } catch (resendErr) {
-                console.warn('Resend delivery error:', resendErr.message);
-                delivery = { delivered: false, error: resendErr.message };
-                insertData.status = 'failed';
-            }
-        } else if (sendgridApiKey) {
-            // Option C: SendGrid HTTP API (Port 443)
-            try {
-                const sendgridBody = {
-                    personalizations: [{ to: [{ email: targetEmail }] }],
-                    from: { email: process.env.SENDGRID_FROM || process.env.SMTP_USER || '', name: 'PUP PQ Academic Head' },
-                    subject: String(subject).trim(),
-                    content: [{ type: 'text/html', value: body || '' }],
-                    attachments: (req.body.attachments || []).map(att => ({
-                        filename: att.filename,
-                        content: typeof att.content === 'string' ? att.content : Buffer.from(att.content).toString('base64'),
-                        type: att.contentType || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-                    }))
-                };
-
-                const sgRes = await fetch('https://api.sendgrid.com/v3/mail/send', {
-                    method: 'POST',
-                    headers: {
-                        'Authorization': `Bearer ${sendgridApiKey}`,
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify(sendgridBody)
-                });
-                if (sgRes.ok) {
-                    delivery = { delivered: true, provider: 'sendgrid' };
-                    insertData.status = 'sent';
-                } else {
-                    const sgErr = await sgRes.json().catch(() => ({}));
-                    throw new Error(sgErr.errors?.[0]?.message || 'SendGrid delivery failed');
-                }
-            } catch (sgErr) {
-                console.warn('SendGrid delivery error:', sgErr.message);
-                delivery = { delivered: false, error: sgErr.message };
-                insertData.status = 'failed';
-            }
+        if (logOnly === true) {
+            delivery = { delivered: true, provider: String(channel || 'webmail'), logOnly: true };
+            insertData.status = 'sent';
         } else {
-            // Option D: Standard SMTP (credentials strictly via environment variables — no hardcoded secrets)
-            const smtpHost = process.env.SMTP_HOST || 'smtp.gmail.com';
-            const smtpPort = Number(process.env.SMTP_PORT || 465);
-            const smtpSecure = process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : (smtpPort === 465);
-            const smtpUser = process.env.SMTP_USER || '';
-            const smtpPass = process.env.SMTP_PASS || '';
-            const smtpFrom = process.env.SMTP_FROM || (smtpUser ? `"PUP PQ Academic Head" <${smtpUser}>` : '');
+            const brevoApiKey = String(process.env.BREVO_API_KEY || '').trim();
+            const resendApiKey = String(process.env.RESEND_API_KEY || '').trim();
+            const sendgridApiKey = String(process.env.SENDGRID_API_KEY || '').trim();
 
-            if (smtpUser && smtpPass) {
+            if (brevoApiKey) {
+                // Option A: Brevo HTTP API (Port 443 - Recommended for Render, 300 free emails/day)
                 try {
-                    const nodemailer = require('nodemailer');
-                    const transporter = nodemailer.createTransport({
-                        host: smtpHost,
-                        port: smtpPort,
-                        secure: smtpSecure,
-                        auth: {
-                            user: smtpUser,
-                            pass: smtpPass
+                    const senderEmail = String(process.env.BREVO_FROM || process.env.SMTP_USER || '').trim();
+                    if (!senderEmail) {
+                        throw new Error('BREVO_FROM sender email is not configured on the server.');
+                    }
+                    const brevoBody = {
+                        sender: {
+                            name: 'PUP PQ Academic Head',
+                            email: senderEmail
                         },
-                        connectionTimeout: 4500,
-                        greetingTimeout: 3500,
-                        socketTimeout: 5000
-                    });
+                        to: [{ email: targetEmail, name: (recipient_name || '').trim() || targetEmail }],
+                        subject: String(subject).trim(),
+                        htmlContent: body || ''
+                    };
+                    if (validAttachments.length > 0) {
+                        brevoBody.attachment = validAttachments.map(att => ({
+                            name: att.filename,
+                            content: typeof att.content === 'string' ? att.content : Buffer.from(att.content).toString('base64')
+                        }));
+                    }
 
-                    const mailOptions = {
-                        from: smtpFrom,
-                        to: targetEmail,
+                    const brevoRes = await fetch('https://api.brevo.com/v3/smtp/email', {
+                        method: 'POST',
+                        headers: {
+                            'api-key': brevoApiKey,
+                            'Content-Type': 'application/json',
+                            'Accept': 'application/json'
+                        },
+                        body: JSON.stringify(brevoBody)
+                    });
+                    const brevoData = await brevoRes.json().catch(() => ({}));
+                    if (brevoRes.ok) {
+                        delivery = { delivered: true, provider: 'brevo', messageId: brevoData.messageId };
+                        insertData.status = 'sent';
+                    } else {
+                        throw new Error(brevoData.message || `Brevo HTTP ${brevoRes.status} delivery failed`);
+                    }
+                } catch (brevoErr) {
+                    console.warn('Brevo delivery error:', brevoErr.message);
+                    delivery = { delivered: false, provider: 'brevo', error: brevoErr.message };
+                    insertData.status = 'failed';
+                }
+            } else if (resendApiKey) {
+                // Option B: Resend HTTP API (Port 443 - 3,000 free emails/month)
+                try {
+                    const resendBody = {
+                        from: process.env.RESEND_FROM || 'PUP PQ Academic Head <onboarding@resend.dev>',
+                        to: [targetEmail],
                         subject: String(subject).trim(),
                         html: body || ''
                     };
-
-                    if (Array.isArray(req.body.attachments) && req.body.attachments.length > 0) {
-                        mailOptions.attachments = req.body.attachments.map(att => {
-                            let contentBuffer;
-                            if (typeof att.content === 'string') {
-                                contentBuffer = Buffer.from(att.content, 'base64');
-                            } else {
-                                contentBuffer = att.content;
-                            }
-                            return {
-                                filename: att.filename,
-                                content: contentBuffer,
-                                contentType: att.contentType || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-                            };
-                        });
+                    if (validAttachments.length > 0) {
+                        resendBody.attachments = validAttachments.map(att => ({
+                            filename: att.filename,
+                            content: typeof att.content === 'string' ? att.content : Buffer.from(att.content).toString('base64')
+                        }));
                     }
 
-                    await transporter.sendMail(mailOptions);
-                    delivery = { delivered: true, provider: 'smtp' };
-                    insertData.status = 'sent';
-                } catch (smtpErr) {
-                    console.warn('SMTP delivery attempt finished:', smtpErr.message);
-                    const isTimeout = smtpErr.message.includes('timeout') || smtpErr.code === 'ETIMEDOUT';
-                    const friendlyError = isTimeout
-                        ? 'Render Free Tier blocks outbound SMTP ports (465/587). Add BREVO_API_KEY or RESEND_API_KEY in Render, or use 1-Click PUP Outlook / Gmail buttons!'
-                        : smtpErr.message;
-                    delivery = { delivered: false, error: friendlyError, rawError: smtpErr.message };
-                    insertData.status = 'logged';
+                    const resendRes = await fetch('https://api.resend.com/emails', {
+                        method: 'POST',
+                        headers: {
+                            'Authorization': `Bearer ${resendApiKey}`,
+                            'Content-Type': 'application/json'
+                        },
+                        body: JSON.stringify(resendBody)
+                    });
+                    const resendData = await resendRes.json().catch(() => ({}));
+                    if (resendRes.ok) {
+                        delivery = { delivered: true, provider: 'resend', id: resendData.id };
+                        insertData.status = 'sent';
+                    } else {
+                        throw new Error(resendData.message || `Resend HTTP ${resendRes.status} delivery failed`);
+                    }
+                } catch (resendErr) {
+                    console.warn('Resend delivery error:', resendErr.message);
+                    delivery = { delivered: false, provider: 'resend', error: resendErr.message };
+                    insertData.status = 'failed';
+                }
+            } else if (sendgridApiKey) {
+                // Option C: SendGrid HTTP API (Port 443)
+                try {
+                    const fromEmail = String(process.env.SENDGRID_FROM || process.env.SMTP_USER || '').trim();
+                    if (!fromEmail) {
+                        throw new Error('SENDGRID_FROM sender email is not configured on the server.');
+                    }
+                    const sendgridBody = {
+                        personalizations: [{ to: [{ email: targetEmail }] }],
+                        from: { email: fromEmail, name: 'PUP PQ Academic Head' },
+                        subject: String(subject).trim(),
+                        content: [{ type: 'text/html', value: body || '' }]
+                    };
+                    if (validAttachments.length > 0) {
+                        sendgridBody.attachments = validAttachments.map(att => ({
+                            filename: att.filename,
+                            content: typeof att.content === 'string' ? att.content : Buffer.from(att.content).toString('base64'),
+                            type: att.contentType || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+                        }));
+                    }
+
+                    const sgRes = await fetch('https://api.sendgrid.com/v3/mail/send', {
+                        method: 'POST',
+                        headers: {
+                            'Authorization': `Bearer ${sendgridApiKey}`,
+                            'Content-Type': 'application/json'
+                        },
+                        body: JSON.stringify(sendgridBody)
+                    });
+                    if (sgRes.ok) {
+                        delivery = { delivered: true, provider: 'sendgrid' };
+                        insertData.status = 'sent';
+                    } else {
+                        const sgErr = await sgRes.json().catch(() => ({}));
+                        throw new Error(sgErr.errors?.[0]?.message || `SendGrid HTTP ${sgRes.status} delivery failed`);
+                    }
+                } catch (sgErr) {
+                    console.warn('SendGrid delivery error:', sgErr.message);
+                    delivery = { delivered: false, provider: 'sendgrid', error: sgErr.message };
+                    insertData.status = 'failed';
                 }
             } else {
-                delivery = { delivered: false, error: 'SMTP credentials not configured' };
-                insertData.status = 'logged';
+                // Option D: Standard SMTP (credentials strictly via environment variables — no hardcoded secrets)
+                const smtpHost = process.env.SMTP_HOST || 'smtp.gmail.com';
+                const smtpPort = Number(process.env.SMTP_PORT || 465);
+                const smtpSecure = process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : (smtpPort === 465);
+                const smtpUser = String(process.env.SMTP_USER || '').trim();
+                const smtpPass = String(process.env.SMTP_PASS || '').trim();
+                const smtpFrom = process.env.SMTP_FROM || (smtpUser ? `"PUP PQ Academic Head" <${smtpUser}>` : '');
+
+                if (smtpUser && smtpPass) {
+                    try {
+                        const nodemailer = require('nodemailer');
+                        const transporter = nodemailer.createTransport({
+                            host: smtpHost,
+                            port: smtpPort,
+                            secure: smtpSecure,
+                            auth: {
+                                user: smtpUser,
+                                pass: smtpPass
+                            },
+                            connectionTimeout: 10000,
+                            greetingTimeout: 8000,
+                            socketTimeout: 15000
+                        });
+
+                        const mailOptions = {
+                            from: smtpFrom,
+                            to: targetEmail,
+                            subject: String(subject).trim(),
+                            html: body || ''
+                        };
+
+                        if (validAttachments.length > 0) {
+                            mailOptions.attachments = validAttachments.map(att => ({
+                                filename: att.filename,
+                                content: typeof att.content === 'string' ? Buffer.from(att.content, 'base64') : att.content,
+                                contentType: att.contentType || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+                            }));
+                        }
+
+                        await transporter.sendMail(mailOptions);
+                        delivery = { delivered: true, provider: 'smtp' };
+                        insertData.status = 'sent';
+                    } catch (smtpErr) {
+                        console.warn('SMTP delivery attempt finished:', smtpErr.message);
+                        const isTimeout = /timeout|ETIMEDOUT|ECONNREFUSED|ENETUNREACH/i.test(String(smtpErr.message || '') + ' ' + String(smtpErr.code || ''));
+                        const friendlyError = isTimeout
+                            ? 'Outbound SMTP (port 465/587) is blocked by Render Free Tier. Add BREVO_API_KEY + BREVO_FROM (or RESEND_API_KEY) in Render Environment Variables, or use the 1-Click PUP Outlook / Gmail buttons.'
+                            : smtpErr.message;
+                        delivery = { delivered: false, provider: 'smtp', error: friendlyError, rawError: smtpErr.message };
+                        insertData.status = 'failed';
+                    }
+                } else {
+                    delivery = {
+                        delivered: false,
+                        provider: 'none',
+                        error: 'Server email credentials are not configured on Render yet. Add BREVO_API_KEY + BREVO_FROM (or RESEND_API_KEY) in Render Environment Variables, or use the 1-Click PUP Outlook / Gmail buttons.'
+                    };
+                    insertData.status = 'logged';
+                }
             }
         }
 

@@ -41,6 +41,7 @@ router.post('/subjects', verifyToken, requireAcademicHead, apiController.createS
 router.patch('/subjects', verifyToken, requireAcademicHead, apiController.updateSubject);
 router.delete('/subjects', verifyToken, requireAcademicHead, apiController.deleteSubject);
 
+router.get('/emails/config-status', verifyToken, apiController.getEmailConfigStatus);
 router.get('/emails', verifyToken, requireAcademicHead, apiController.getEmails);
 router.post('/emails', verifyToken, apiController.createEmail);
 router.patch('/emails/:id/status', verifyToken, requireAcademicHead, apiController.updateEmailStatus);
